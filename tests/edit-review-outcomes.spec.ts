@@ -177,3 +177,63 @@ test.describe("When the server accepts an edit", () => {
     await expect(page.getByText(/is live/i)).toHaveCount(0);
   });
 });
+
+test.describe("What an edit may change about the role", () => {
+  /**
+   * THE ROLE A RATING IS OF IS STATED HERE, NOT ASKED.
+   *
+   * <p>Asked for on 2026-11-30: "should they really be able to change the title, company...?
+   * They are just updating their review of that role." Then, once the fields had been locked
+   * rather than removed: "If the user has SELECTED a pre-existing role to rate, those things
+   * SHOULD NOT CHANGE, right?" - and of the locked version, "this does NOT fit the regular tile
+   * look... move the title, location and dates outside of the editable area and around the logo
+   * like we typically have on our tile layout."
+   *
+   * <p>A rating is OF a job at a company, so changing either from this form does not correct
+   * anything: it re-files a published opinion against a different job, silently, under a heading
+   * that says "Update Your Review". The result is a rating carrying a role its author never
+   * worked in, and the manager's own career history is not touched either way, so nothing on the
+   * site ever reflects the "change".
+   *
+   * <p>Locking the fields was the first attempt and was still wrong. A locked field is a drawn
+   * field: it kept a padlock, a greyed input and a required asterisk on screen for answers nobody
+   * could give, and it drew the record in a shape no other tile on the site uses.
+   *
+   * <p>So the record is stated the way every tile states a position - the title, the period and
+   * the place, under the employer's logo - and the card's editable area holds only what the
+   * rating itself says.
+   */
+  test("the role is stated in the tile's own lines rather than asked for", async ({ page }) => {
+    await openEditor(page);
+
+    // Stated: the title by the logo, with the period and the place beneath it.
+    await expect(page.getByText(MOCK_EXISTING_REVIEW.managerTitle).first()).toBeVisible();
+    await expect(page.getByText(MOCK_EXISTING_REVIEW.managerCompany).first()).toBeVisible();
+
+    // And not asked, in any form - not as an input, and not as a locked one either.
+    await expect(page.locator("#position-title-edit-review")).toHaveCount(0);
+    await expect(page.getByTestId("position-title-edit-review-locked")).toHaveCount(0);
+    await expect(page.getByTestId("company-field")).toHaveCount(0);
+    await expect(page.getByTestId("position-location-edit-review-value")).toHaveCount(0);
+    await expect(page.locator('input[name="position-status-edit-review"]')).toHaveCount(0);
+  });
+
+  /**
+   * AND WHAT THE RATING ITSELF SAYS IS STILL THEIRS TO CORRECT.
+   *
+   * <p>The guard on the test above, and the half that is easy to overreach into while removing
+   * the other: an author is the only witness to when they worked with somebody and to what they
+   * thought of them, so a form headed "Update Your Review" that cannot change either would be
+   * useless.
+   *
+   * <p>Where the job was and whether it is still held are deliberately NOT in this list any more.
+   * They are facts about the employment, the employment already carries them, and correcting them
+   * is the career editor's work.
+   */
+  test("the period and the scores are still theirs to correct", async ({ page }) => {
+    await openEditor(page);
+
+    await expect(page.getByText(/when did you work with/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /next/i }).first()).toBeVisible();
+  });
+});

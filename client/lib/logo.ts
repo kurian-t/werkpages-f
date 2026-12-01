@@ -179,6 +179,23 @@ export function logoCandidates(
     domain ? brandfetchLogoUrl(domain) : null,
     // A previously resolved Brandfetch asset, when one happens to exist. Not required.
     brandfetchIconUrl(storedBrandfetchIcon),
+    /*
+      LAST, AND ONLY WHEN WE KNOW NOTHING ELSE: the domain GUESSED from the name.
+
+      This is the same guess the API already makes for a manager's own company - see
+      CompanyLogoUtils.resolveLogoUrl, which derives "accuweather.com" from "AccuWeather" and
+      keeps a hand-written map for the names where that comes out wrong. Without it here, a
+      company whose record carries no domain drew a real logo at the top of the profile and a
+      grey initial on the forms underneath, for the same employer on the same screen.
+
+      It is a guess, and it is wrong for any company whose name is not its domain: "Lime" gives
+      lime.com, a real and unrelated business. It sits after every established source so it can
+      only ever fire where there is nothing, and `fallback=404` means a miss falls through to our
+      own initial rather than to logo.dev's. The fix for the wrongness is to give these companies
+      a resolved domain - MaintenanceSweep.resolveCompanyIdentities - after which this rung is
+      never reached for them.
+    */
+    !domain && !storedUrl ? logoDevUrlForDomain(companyLogoDomain(companyName)) : null,
   ].filter((u): u is string => !!u);
   return ordered.filter((u, i) => ordered.indexOf(u) === i);
 }

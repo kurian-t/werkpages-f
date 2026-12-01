@@ -167,6 +167,43 @@ export function hasDeclaredLocation(value: LocationValue): boolean {
   return value.precision != null;
 }
 
+/*
+  A region code is cached rather than rebuilt per row: Intl.DisplayNames is not free, and these
+  render once per employment on every tile.
+*/
+let regionNames: Intl.DisplayNames | null | undefined;
+
+/**
+ * A country as a reader writes it: "CA" becomes "Canada".
+ *
+ * <p>DISPLAY ONLY. Nothing stored is rewritten, because the two spellings mean the same place and
+ * normalising one into the other in the database is a migration, not a label.
+ *
+ * <p>`managers.country` holds both forms - "CA" from the geo lookup, "Canada" from the corpus - and
+ * V109 inherits the manager's location onto their current role, so the career editor was showing
+ * somebody's job as being in "CA".
+ *
+ * <p>Anything that is not a two-letter code is passed straight through: "Canada" is already the
+ * answer, and Intl.DisplayNames throws on it.
+ */
+export function countryLabel(country: string | null | undefined): string {
+  const value = (country ?? "").trim();
+  if (!/^[A-Za-z]{2}$/.test(value)) return value;
+  if (regionNames === undefined) {
+    try {
+      regionNames = new Intl.DisplayNames(["en"], { type: "region" });
+    } catch {
+      regionNames = null;   // no ICU data in this runtime; the code is better than nothing
+    }
+  }
+  if (!regionNames) return value;
+  try {
+    return regionNames.of(value.toUpperCase()) ?? value;
+  } catch {
+    return value;
+  }
+}
+
 export function formatLocation(value: LocationValue): string {
   // As they wrote it. Re-casing or re-ordering a manual answer presents it as something we
   // normalized, which is precisely the claim a manual entry is not allowed to make.

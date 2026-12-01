@@ -27,6 +27,7 @@ import { useAnchoredPosition } from "@/lib/anchoredDropdown";
  * should be able to say exactly that and stop.
  */
 export function LocationField({
+  invalid = false,
   value,
   onChange,
   companyId,
@@ -39,6 +40,8 @@ export function LocationField({
   heading,
   labelHidden,
 }: {
+  /** Outlined in red when this required answer is missing. See FormSubjectCard. */
+  invalid?: boolean;
   value: LocationValue;
   onChange: (next: LocationValue) => void;
   /** The company this contribution is about; suggestions are its places, not the world's. */
@@ -237,32 +240,16 @@ export function LocationField({
   };
 
   /*
-    The same card the company field and every other collapsible field on this form use, rather than
-    a hand-rolled row that looked almost like them. Three near-identical summaries with three
-    slightly different Edit controls is what made one form read as several products.
+    WHAT DONE USED TO DO, DONE BY LEAVING THE FIELD INSTEAD.
+
+    There is no Done control any more: choosing a place closes the field on its own, and the
+    control only ever existed for the case where somebody typed something the corpus could not
+    offer. Location is mandatory and choosing a suggestion is not - a workplace the corpus has
+    never held, a query it answers with nothing, or a corpus that is unreachable must never be
+    the reason somebody cannot say where they worked - so that text is still taken, as written
+    and marked unverified, at the moment focus leaves.
   */
-  return (
-    <div ref={containerRef}>
-      <label
-        htmlFor={id}
-        className={labelHidden
-          ? "sr-only"
-          : heading
-          // Matched to WorkTimelineFields' heading, so the two questions on this step are the
-          // same size. If that one changes, this has to change with it.
-          ? "block text-[22px] font-semibold text-foreground mb-2"
-          : "block text-sm font-semibold text-foreground mb-2"}
-      >
-        {heading ?? "Location"} {labelHidden ? null : <RequiredMark />}
-      </label>
-      <FormSubjectCard
-        layout="inline"
-        name={display || "No location set"}
-        nameTestId={`${id}-value`}
-        logo={<MapPin size={15} aria-hidden="true" className="shrink-0 text-muted-foreground" />}
-        editing={editing}
-        onEditStart={onEditStart}
-        onEditDone={() => {
+  const commitTyped = () => {
           /*
             Typed text that names a suggestion exactly is taken as that suggestion.
 
@@ -295,11 +282,73 @@ export function LocationField({
             */
             onChange(fromManualText(raw));
           }
-          setOpen(false);
-          onEditDone();
-        }}
+    setOpen(false);
+    onEditDone();
+  };
+
+  /*
+    MOVING AWAY WITH THE MOUSE COUNTS AS MOVING AWAY.
+
+    A blur covers the keyboard - Tab out of the field and it closes - but a press on an inert
+    part of the page does not always move focus, and "I clicked somewhere else" is what a reader
+    means by being done with a field. The suggestion list is excluded explicitly: a press there
+    is a pick, and committing the typed query on it would overwrite the place just chosen.
+  */
+  useEffect(() => {
+    if (!editing) return;
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (!t) return;
+      if (containerRef.current?.contains(t) || dropdownRef.current?.contains(t)) return;
+      commitTyped();
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  });
+
+  /*
+    The same card the company field and every other collapsible field on this form use, rather than
+    a hand-rolled row that looked almost like them. Three near-identical summaries with three
+    slightly different Edit controls is what made one form read as several products.
+  */
+  return (
+    <div
+      ref={containerRef}
+      /*
+        Out of edit mode when focus genuinely leaves. The suggestion list keeps the caret in the
+        field, so a pick never reaches here; anything else that moves focus away is somebody done
+        with this question.
+      */
+      onBlur={e => {
+        if (!editing) return;
+        const next = e.relatedTarget as Node | null;
+        if (next && (e.currentTarget.contains(next) || dropdownRef.current?.contains(next))) return;
+        commitTyped();
+      }}
+    >
+      <label
+        htmlFor={id}
+        className={labelHidden
+          ? "sr-only"
+          : heading
+          // Matched to WorkTimelineFields' heading, so the two questions on this step are the
+          // same size. If that one changes, this has to change with it.
+          ? "block text-[22px] font-semibold text-foreground mb-2"
+          : "block text-sm font-semibold text-foreground mb-2"}
+      >
+        {heading ?? "Location"} {labelHidden ? null : <RequiredMark />}
+      </label>
+      <FormSubjectCard
+          invalid={invalid}
+        layout="inline"
+        name={display || "No location set"}
+        nameTestId={`${id}-value`}
+        logo={<MapPin size={15} aria-hidden="true" className="shrink-0 text-muted-foreground" />}
+        editing={editing}
+        onEditStart={onEditStart}
+        onEditDone={undefined}
+        pressToEdit
         editLabel="Edit location details"
-        doneLabel="Done editing location"
       >
         <input
           ref={inputRef}
@@ -335,6 +384,8 @@ export function LocationField({
                   role="option"
                   aria-selected={i === activeIndex}
                   onMouseEnter={() => setActiveIndex(i)}
+                  /* Keeps the caret in the field, so a pick is never read as leaving it. */
+                  onMouseDown={e => e.preventDefault()}
                   onClick={() => select(s)}
                   className={`flex w-full items-start gap-2.5 px-3 py-2.5 text-left ${
                     i === activeIndex ? "bg-muted" : ""

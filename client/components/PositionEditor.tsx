@@ -1,23 +1,35 @@
-import { useState } from "react";
-import { RoleAutocomplete } from "@/components/RoleAutocomplete";
-import { Pencil, Trash2, Check, AlertTriangle } from "lucide-react";
-import { CollapsibleField, FormTextInput, RequiredMark } from "@/components/FormFields";
-import { CompanyField } from "@/components/CompanyField";
-import { LocationField } from "@/components/LocationField";
-import { MonthYear, recentYears } from "@/components/MonthYear";
-import { isLocationSet, formatLocation } from "@/lib/location";
+import { ChevronDown, ChevronUp, Trash2, Check } from "lucide-react";
+import { tileDivider, tileRow } from "@/components/TileShell";
+import { PositionFields } from "@/components/PositionFields";
+import { countryLabel } from "@/lib/location";
 import {
-  PositionDraft, Employment, STATUS_CHOICES, ContributorStatus,
-  describedIntent, changedFields, positionProblem, isRemovable,
+  PositionDraft, Employment, STATUS_CHOICES,
+  describedIntent, changedFields, positionProblem, isRemovable, draftPeriod,
 } from "@/lib/careerEditor";
 
 /**
- * One position in the career editor: a compact line that opens into its fields.
+ * One position in the career editor: a row inside its employer's tile, opening into its fields.
  *
- * <p><b>Every field here is a shared one.</b> The title uses the same collapse-with-a-pencil shell
- * as the add-manager form, the company uses CompanyField, the location uses LocationField and the
- * dates use MonthYear. A field asked the same way on two pages has to behave the same way on both,
- * and the only way to guarantee that is for there to be one of it.
+ * <h2>The same tile the review form offers, and now the same grouping</h2>
+ *
+ * <p>The employer's logo and name on the band, the positions as rows within it, and the fields
+ * opening inside the row rather than replacing it. That is {@code TileShell}, which the review
+ * form's role picker is drawn with too, and {@code PositionFields}, which is the one
+ * implementation of this question. Writing a review and editing a career history are the same
+ * work on the same record, and they are meant to look it.
+ *
+ * <p><b>The employer band is the GROUP's, not this position's.</b> Each position used to carry its
+ * own, so two spells at one company drew that company twice, one logo under the other - while the
+ * review form drew them as two rows on one card. {@code CareerEditor} now owns the band, exactly
+ * as {@code EmployerTile} does on the review form, which is also what makes "add a different role
+ * at this employer" answerable: a card per position has no employer to add to.
+ *
+ * <h2>A company somebody has typed over still has to be legible</h2>
+ *
+ * <p>The band says the employer the RECORDS hold, because that is what they hold until a moderator
+ * agrees otherwise. So a position whose company has been changed states the proposed employer on
+ * its own row: without it the one change the band cannot show would be invisible the moment the
+ * card was folded away, leaving "1 change" and nothing saying what.
  */
 export function PositionEditor({
   draft,
@@ -28,6 +40,8 @@ export function PositionEditor({
   onChange,
   onRemove,
   index,
+  tileCompany,
+  highlightMissing = false,
 }: {
   draft: PositionDraft;
   /** What is recorded today, absent for a position being added. */
@@ -45,100 +59,186 @@ export function PositionEditor({
    */
   onRemove?: () => void;
   index: number;
+  /**
+   * The employer the tile around this row names.
+   *
+   * <p>Compared against the typed company to decide whether this position is still about that
+   * employer. Nothing is changed by it; it only decides whether the row has to say so.
+   */
+  tileCompany: string;
+  /** Outline the required answers this card is still missing. See PositionFields. */
+  highlightMissing?: boolean;
 }) {
-  const [locationOpen, setLocationOpen] = useState(false);
-  const [titleOpen, setTitleOpen] = useState(false);
-
-  const set = (patch: Partial<PositionDraft>) => onChange({ ...draft, ...patch });
   // What the card SAYS it is doing; the wire intent can differ for the manager-record
   // position, which is sent as an addition because there is no row to name yet.
   const intent = describedIntent(draft, original);
   const changes = changedFields(draft, original);
-  const problem = positionProblem(draft, original);
+  /* The career editor asks for the period, so it is the form that requires one. */
+  const problem = positionProblem(draft, original, { requireStartDate: true });
   const isNew = isRemovable(draft);
 
-  const period = (() => {
-    if (!draft.startDate && !draft.endDate) return "Dates not stated";
-    const from = draft.startDate || "unknown";
-    const to = draft.status === "ongoing" ? "now" : (draft.endDate || "unknown");
-    return `${from} to ${to}`;
-  })();
+  /*
+    ONE WORDING FOR A PERIOD, AND IT IS A SENTENCE.
 
-  if (!open) {
-    return (
-      <div
-        data-testid={`position-card-${index}`}
-        data-intent={intent}
-        data-changed={changes.length > 0 ? "yes" : "no"}
-        className={`rounded-lg border p-3 transition-colors ${
-          changes.length > 0 ? "border-primary bg-primary/5" : "border-border"
-        }`}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-foreground">
-              {draft.title || "Untitled position"}
+    It printed "2024-03 to now", which is the shape of the database column behind it. The review
+    form's role rows read the same line from the same helper, so the two screens cannot drift.
+  */
+  const period = draftPeriod(draft);
+  /*
+    THE COUNTRY, FULL, UNDER THE DATES.
+
+    The line below used to carry the whole location beside the status, and V109 inherits the
+    manager's own location onto a current role - so a manager stored as "CA" had their job
+    described as being in "CA". The review form's roles show the country on its own line; this
+    shows it the same way, and the rest of the location is in the field itself, one click away.
+  */
+  const country = countryLabel(draft.location.country);
+
+  /*
+    THE EMPLOYER THIS POSITION IS NOW ABOUT, where that is not the one on the band above it.
+
+    Said on the row rather than drawn as a second logo: a mark for a company that only a proposal
+    names would present it as one of ours, and given a name alone the logo renderer derives a
+    domain from it and draws a confident mark belonging to somebody else.
+  */
+  const typedCompany = draft.company.trim();
+  const movedEmployer = typedCompany
+    && typedCompany.toLowerCase() !== tileCompany.trim().toLowerCase()
+      ? typedCompany
+      : null;
+
+  /*
+    THE CARD BEHAVES LIKE THE REVIEW FORM'S ROLE ROWS, because it is the same object asked about
+    on another screen. Pressing the row opens it and pressing it again puts it away; there is no
+    pencil, and the bin is inside what the press opens. Section 46: the two screens had the same
+    position card with different controls on it, and a contributor who had used one found the
+    other behaved differently.
+  */
+  const frame = tileRow(changes.length > 0, open);
+  const Chevron = open ? ChevronUp : ChevronDown;
+  /*
+    THE ROW ALWAYS FOLDS, and an invalid position says what is wrong with it while folded.
+
+    It used to refuse: a press on an open row with a problem did nothing at all. The reasoning was
+    that folding an invalid position into a card reading as finished hides a problem that will stop
+    the submission - but the cure made the chevron a dead control, and the commonest way to meet it
+    was the one press that cannot avoid it. "Add a different role at ..." creates a card with no
+    title yet, so it was born invalid and could not be put away at all; the only exit was Remove,
+    which throws the position out rather than setting it aside.
+
+    So folding is free and the closed card carries the problem in the destructive colour. Nothing
+    is hidden, because the card no longer reads as finished - it reads as unfinished, with the
+    reason on it.
+  */
+  const toggle = () => {
+    if (open) { onClose(); return; }
+    onOpen();
+  };
+
+  return (
+    /*
+      THE FRAME IS THE ROW'S, THE PADDING IS THE BUTTON'S - the review form's rule, for the same
+      reason: tileRow steps the padding down by a pixel as the border steps up, so restating it as
+      a class is how a row starts growing as it is pressed. One tree either way, whether or not
+      anything is dropping out of it.
+    */
+    <div
+      data-testid={open ? `position-editor-${index}` : `position-card-${index}`}
+      data-intent={intent}
+      data-changed={changes.length > 0 ? "yes" : "no"}
+      style={{ ...frame, padding: 0, overflow: "hidden" }}
+    >
+  <button
+    type="button"
+    onClick={toggle}
+    /* The name the specs and a screen reader both know this control by. What it does
+       while open is reported by aria-expanded rather than by renaming it. */
+    aria-label={`Edit ${draft.title || "position"}`}
+    aria-expanded={open}
+    className="block w-full text-left"
+    style={{ padding: frame.padding }}
+  >
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className="truncate text-sm font-semibold text-foreground">
+          {draft.title || "Untitled position"}
+        </p>
+        {/*
+          THE SUMMARY IS FOR A ROW THAT IS CLOSED. Open, the fields underneath ask these
+          same things, so the lines would be the answer printed twice over.
+        */}
+        {!open && (
+          <>
+            <p className="truncate text-xs text-muted-foreground">
+              {period}
             </p>
             <p className="truncate text-xs text-muted-foreground">
-              {draft.company || "No company"} · {period}
-              {draft.datesInferred && (
-                <span className="ml-1 italic">(dates estimated)</span>
-              )}
+              {country || "No location set"}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               {STATUS_CHOICES.find(c => c.value === draft.status)?.label}
-              {isLocationSet(draft.location) ? ` · ${formatLocation(draft.location)}` : ""}
             </p>
-            {changes.length > 0 && (
-              <p className="mt-1 text-xs font-medium text-primary">
-                {isNew ? "New position" : `${changes.length} change${changes.length === 1 ? "" : "s"}`}
-              </p>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={onOpen}
-              aria-label={`Edit ${draft.title || "position"}`}
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent/10 hover:text-foreground"
-            >
-              <Pencil size={13} aria-hidden="true" /> Edit
-            </button>
-            {onRemove && (
-              <button
-                type="button"
-                onClick={onRemove}
-                aria-label={`Remove ${draft.title || "position"}`}
-                className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-              >
-                <Trash2 size={13} aria-hidden="true" /> Remove
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      data-testid={`position-editor-${index}`}
-      data-intent={intent}
-      className="rounded-lg border border-primary bg-background p-4"
-    >
-      <div className="mb-4 flex items-center justify-between">
-        <p className="text-sm font-semibold text-foreground">
-          {isNew ? "New position" : "Edit this position"}
-        </p>
-        <div className="flex items-center gap-1">
+          </>
+        )}
         {/*
-          REMOVE IS AVAILABLE WHILE THE POSITION IS OPEN, not only once it collapses.
+          THE EMPLOYER, ONLY WHERE IT IS NOT THE ONE ON THE BAND.
 
-          Done editing is disabled until the position is valid, so an addition somebody started and
-          thought better of could neither be completed nor collapsed - and Remove only existed on
-          the collapsed card. That left a half-filled position wedged open with no way out of it
-          except abandoning the whole submission.
+          Silent otherwise, because the tile above has just said it and a row repeating its
+          own card's heading under every position is what the grouping removed. Shown open
+          as well as closed: the company field is one question down a scroll, and this is
+          the line that says the band and the card now disagree.
         */}
+        {movedEmployer && (
+          <p data-testid={`position-employer-${index}`}
+             className="mt-1 truncate text-xs font-medium text-primary">
+            {movedEmployer}
+          </p>
+        )}
+        {/* Kept in both states: it says what has happened to the record, which no field
+            below repeats. It is also where "New position" is said now that the open
+            block's heading has gone. */}
+        {changes.length > 0 && (
+          <p className="mt-1 text-xs font-medium text-primary">
+            {isNew ? "New position" : `${changes.length} change${changes.length === 1 ? "" : "s"}`}
+          </p>
+        )}
+        {/*
+          THAT THIS POSITION IS UNFINISHED, on the closed card. Not WHICH field is unfinished.
+
+          This is what makes folding an invalid position safe: the card no longer reads as
+          finished. But the particular reason belongs to the field it is about, inside the card,
+          where the thing it names is on screen and can be answered. Named out here it is a
+          complaint about something not visible, and the card ends up stacking one red line per
+          problem over a summary that is already four lines long.
+        */}
+        {!open && problem && (
+          <p
+            data-testid={`position-card-problem-${index}`}
+            className="mt-1 text-xs font-medium text-destructive"
+          >
+            Incomplete, click to edit and complete
+          </p>
+        )}
+      </div>
+      <Chevron
+        aria-hidden="true"
+        className={`h-3.5 w-3.5 shrink-0 ${changes.length > 0 ? "text-primary" : "text-slate-400"}`}
+      />
+    </div>
+  </button>
+
+  {open && (
+    <div className="px-3 pb-3 pt-3" style={tileDivider}>
+      {/*
+        THE REVIEW FORM'S STRIP, in its order and its place: Remove, then Done editing,
+        above what they act on. See OpenRowChrome in ReviewRoleChoice.
+
+        REMOVE IS AVAILABLE WHILE THE POSITION IS OPEN, not only once it collapses. Done
+        editing is disabled until the position is valid, so an addition somebody started
+        and thought better of would otherwise be wedged open with no way out of it except
+        abandoning the whole submission.
+      */}
+      <div className="mb-2 flex items-center justify-end gap-1">
         {onRemove && (
           <button
             type="button"
@@ -153,214 +253,46 @@ export function PositionEditor({
           type="button"
           onClick={onClose}
           disabled={Boolean(problem)}
-          /* Named apart from the "Done editing title" that belongs to a field INSIDE this card.
-             Two controls reading simply "Done editing" is ambiguous to a screen reader and to
-             anybody automating the form. */
+          /* Named apart from the "Done editing title" that belongs to a field INSIDE this
+             card. Two controls reading simply "Done editing" is ambiguous to a screen
+             reader and to anybody automating the form. */
           aria-label={isNew ? "Done editing new position" : "Done editing this position"}
           className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-40"
         >
           <Check size={13} aria-hidden="true" /> Done editing
         </button>
-        </div>
       </div>
 
-      <div className="space-y-4">
-        <CollapsibleField
-          id={`position-title-${index}`}
-          label="Title"
-          required
-          display={draft.title}
-          editing={titleOpen}
-          onEditStart={() => setTitleOpen(true)}
-          onEditDone={() => setTitleOpen(false)}
-        >
-          {/*
-            The same picker every other title field uses, not a plain box. Correcting somebody's
-            employment history is exactly where a spelling should be chosen rather than invented:
-            this is the form that writes career_history.title, and a free-typed "Snr Mgr" here
-            creates a variant nobody else will ever match.
+      {/*
+        A POSITION ADDED INSIDE AN EMPLOYER'S TILE DOES NOT ASK FOR THE EMPLOYER.
 
-            The class is spelled out rather than inherited from FormTextInput because that is the
-            one thing the shared picker does not own, and the red outline has to stay with the
-            caller: two Tailwind border classes on one element are resolved by stylesheet order,
-            not attribute order.
-          */}
-          <RoleAutocomplete
-            /* The id CollapsibleField's <label htmlFor> names. A different one here leaves the
-               label pointing at nothing, so the field has no accessible name at all. */
-            id={`position-title-${index}`}
-            value={draft.title}
-            onChange={v => set({ title: v })}
-            placeholder="e.g. Engineering Manager"
-            maxLength={100}
-            invalid={!draft.title.trim()}
-            className={`w-full rounded-lg border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#2e0562] ${
-              draft.title.trim() ? "border-border" : "border-red-500"
-            }`}
-          />
-        </CollapsibleField>
+        `employerKey` is set by "Add a different role at IBM" and by nothing else, so its presence
+        IS the fact that the company was settled by the control that made this card. Asking again
+        underneath IBM's own heading let somebody answer Microsoft, and the card could not then
+        leave: employerTileKeyOf prefers employerKey over anything typed, by design, so a Microsoft
+        position sat inside the IBM tile contradicting the band above it. Whichever a reader
+        believed, one of them was wrong.
 
-        {/*
-          The company, through the shared field, which collapses itself.
+        A role at another employer is added with the control for that, which makes its own tile.
 
-          It renders its own answered-value row with its own pencil, so this does NOT wrap it in a
-          second collapse: that is the one-field-one-implementation rule, and breaking it here
-          produced a card with two layers of chrome where the inner one stayed shut.
-
-          Changing the employer does not edit this employment, it replaces it, because the employer
-          is what ratings are attributed through. The notice below says so in the card, before
-          anybody commits.
-        */}
-        <CompanyField
-          value={draft.company}
-          onChange={v => set({ company: v, companyId: undefined })}
-          onCompanyIdChange={id => set({ companyId: id })}
-          onSuggestionPicked={sug => set({ company: sug.name, companyId: sug.id })}
-          required
-        />
-
-        {intent === "supersede" && (
-          <div
-            data-testid={`supersede-notice-${index}`}
-            className="flex gap-2 rounded-lg border border-border bg-accent/5 p-3"
-          >
-            <AlertTriangle size={15} className="mt-0.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <p className="text-xs text-muted-foreground">
-              Changing the employer replaces this position rather than editing it, because ratings
-              are attributed through the employer. The existing position stays in the history and
-              nothing is applied until a moderator approves it.
-              {original && original.claimCount > 0 && (
-                <>
-                  {" "}
-                  <span className="font-semibold text-foreground">
-                    {original.claimCount} {original.claimCount === 1 ? "person's" : "people's"} rating
-                    {original.claimCount === 1 ? "" : "s"} would move with it.
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
-        )}
-
-        {/*
-          ONE label, from the field itself.
-
-          The old form put its own "Location" label above this control, which renders its own, so
-          the question appeared twice. The control owns the label.
-        */}
-        <LocationField
-          value={draft.location}
-          onChange={next => set({ location: next })}
-          companyId={draft.companyId ?? original?.companyId ?? null}
-          companyName={draft.company}
-          editing={locationOpen}
-          onEditStart={() => setLocationOpen(true)}
-          onEditDone={() => setLocationOpen(false)}
-          id={`position-location-${index}`}
-        />
-
-        <fieldset>
-          <legend className="mb-2 block text-sm font-semibold text-foreground">
-            Employment status <RequiredMark />
-          </legend>
-          <div className="space-y-2">
-            {STATUS_CHOICES.map(choice => (
-              <label
-                key={choice.value}
-                className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 transition-colors ${
-                  draft.status === choice.value
-                    ? "border-primary bg-primary/5"
-                    : "border-border hover:bg-accent/5"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name={`position-status-${index}`}
-                  value={choice.value}
-                  checked={draft.status === choice.value}
-                  onChange={() => set({
-                    status: choice.value as ContributorStatus,
-                    // A role still held has no end date. Clearing it here keeps the form from
-                    // holding a contradiction the server would have to refuse.
-                    endDate: choice.value === "ongoing" ? "" : draft.endDate,
-                  })}
-                  className="h-4 w-4"
-                />
-                <span>
-                  <span className="block text-sm font-medium text-foreground">{choice.label}</span>
-                  <span className="block text-xs text-muted-foreground">{choice.hint}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <div>
-          <p className="mb-2 block text-sm font-semibold text-foreground">
-            Dates <span className="text-xs font-normal text-muted-foreground">(optional)</span>
-          </p>
-          {/*
-            Left empty when nobody knows, and stored that way. The employment model has somewhere
-            to say the period is unknown, so there is no reason to substitute today's date and
-            every reason not to: a guessed start date is indistinguishable from a stated one once
-            it is in the database.
-          */}
-          {/*
-            LABELLED ON SCREEN, not only to a screen reader.
-
-            MonthYear takes a `label` and uses it as the aria-label on its two selects, so visually
-            these were two identical Month/Year pairs stacked on top of each other with nothing
-            saying which one was the start. Anybody sighted had to guess, and guessing wrong puts a
-            start date in the end field - which the validator then rejects for reasons that look
-            arbitrary.
-          */}
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="w-12 shrink-0 text-sm font-medium text-muted-foreground"
-                    aria-hidden="true">From</span>
-              <MonthYear
-                label="From"
-                value={draft.startDate}
-                onChange={v => set({ startDate: v })}
-                years={recentYears()}
-              />
-            </div>
-            {draft.status !== "ongoing" && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="w-12 shrink-0 text-sm font-medium text-muted-foreground"
-                      aria-hidden="true">To</span>
-                <MonthYear
-                  label="To"
-                  value={draft.endDate}
-                  onChange={v => set({ endDate: v })}
-                  years={recentYears()}
-                />
-              </div>
-            )}
-            {draft.datesInferred && (
-              /*
-                WHERE THESE DATES CAME FROM.
-
-                They were not recorded against this employment: they are the span of the ratings,
-                each of which asked when that person worked with this manager. That makes them a
-                bound rather than a fact, and an unlabelled guess in a date field is indistinguishable
-                from something somebody stated - so it says which it is, and asks to be corrected.
-              */
-              <p data-testid="dates-inferred-note" className="text-xs text-muted-foreground">
-                <span className="font-medium text-foreground">Estimated from ratings.</span>{" "}
-                Nobody has recorded these dates, so they are worked out from when people said they
-                worked with this manager. Please correct them if you know better.
-              </p>
-            )}
-          </div>
+        A RECORDED role still asks, and must: changing the employer on an employment we hold is a
+        supersession, a real intent this editor supports, and such a card is keyed by the company
+        in the RECORD - so it stays in the tile it is recorded under while proposing the move,
+        which is the truth. See `movedEmployer` above, which now only speaks for that case.
+      */}
+      <PositionFields
+        draft={draft}
+        original={original}
+        onChange={onChange}
+        idSuffix={String(index)}
+        showCompany={!draft.employerKey}
+        /* Empty required fields with red asterisks need no running commentary beneath them. */
+        hideProblemText
+        highlightMissing={highlightMissing}
+        showSupersedeNotice
+      />
         </div>
-
-        {problem && (
-          <p data-testid={`position-problem-${index}`} className="text-xs font-medium text-destructive">
-            {problem}
-          </p>
-        )}
-      </div>
+      )}
     </div>
   );
 }

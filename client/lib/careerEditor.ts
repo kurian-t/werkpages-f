@@ -114,6 +114,19 @@ export interface PositionDraft {
   addedByUser?: boolean;
   /** This position came from the manager record; the server writes the row on submit. */
   fromManagerRecord?: boolean;
+  /*
+    WHICH EMPLOYER'S TILE THIS DRAFT BELONGS IN, decided when it is created and never recomputed.
+
+    Only ever set on a position somebody added, and set to the key of the tile they pressed "add a
+    different role at ..." inside. A recorded position needs none: its tile is decided by the
+    employment behind it, which no amount of typing moves.
+
+    It is held rather than derived from `company` on purpose. Grouping an addition by whatever has
+    been typed into it would move the card to another tile mid-word, the moment the first letters
+    of a name matched a company already on the screen - the same disappearing act section 46
+    forbids a field for, one level up.
+  */
+  employerKey?: string;
   /** At least one date shown here was inferred from ratings rather than recorded. */
   datesInferred?: boolean;
   /** career_history.id, or null for a position being added. The ONLY way an existing one is named. */
@@ -121,6 +134,18 @@ export interface PositionDraft {
   title: string;
   company: string;
   companyId: number | undefined;
+  /*
+    THE PICKED COMPANY'S OWN LOGO IDENTITY. Display only: never submitted, never compared by
+    changedFields, and cleared the moment somebody types over the name.
+
+    Without it a company chosen from the suggestions had no logo on its card, because the card can
+    only resolve one from a DOMAIN - and given a name alone the renderer guesses one, which draws a
+    confident mark belonging to a different company. The suggestion carries the real domain, so the
+    answer is to keep it rather than to guess.
+  */
+  companyDomain?: string | null;
+  companyLogoUrl?: string | null;
+  companyBrandfetchIconUrl?: string | null;
   location: LocationValue;
   status: ContributorStatus;
   startDate: string;
@@ -194,14 +219,37 @@ export function draftOf(e: Employment): PositionDraft {
   };
 }
 
-export function emptyDraft(): PositionDraft {
+/**
+ * A blank position.
+ *
+ * @param at the employer it is being added AT, for "add a different role at ...". Its company is
+ *   filled in and settled: the tile names the employer, so the card does not ask again and the id
+ *   comes from the records rather than from a name somebody retypes. Omitted for a role at an
+ *   employer we do not hold, which is the one path that asks for the company.
+ */
+export function emptyDraft(at?: {
+  employerKey: string;
+  company: string;
+  companyId?: number;
+  companyDomain?: string | null;
+  companyLogoUrl?: string | null;
+  companyBrandfetchIconUrl?: string | null;
+}): PositionDraft {
   return {
     key: nextKey("new"),
     addedByUser: true,
     roleId: null,
     title: "",
-    company: "",
-    companyId: undefined,
+    company: at?.company ?? "",
+    companyId: at?.companyId,
+    ...(at
+      ? {
+          employerKey: at.employerKey,
+          companyDomain: at.companyDomain ?? null,
+          companyLogoUrl: at.companyLogoUrl ?? null,
+          companyBrandfetchIconUrl: at.companyBrandfetchIconUrl ?? null,
+        }
+      : {}),
     location: EMPTY_LOCATION,
     status: "ongoing",
     startDate: "",
@@ -354,9 +402,92 @@ export function hasChanges(d: PositionDraft, original: Employment | undefined): 
 }
 
 /** Why the form will not submit this position yet, or null when it is fine. */
-export function positionProblem(d: PositionDraft, original?: Employment): string | null {
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/**
+ * "2024-03" as "March 2024". Null when there is no year and month to read.
+ *
+ * <p>Takes either the form the date selects produce ("2024-03") or a full ISO date, because the
+ * same line is drawn from a draft somebody is typing and from a record the server sent.
+ */
+export function monthYearLabel(value: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})/.exec((value ?? "").trim());
+  if (!m) return null;
+  return MONTH_NAMES[Number(m[2]) - 1] ? `${MONTH_NAMES[Number(m[2]) - 1]} ${m[1]}` : m[1];
+}
+
+/**
+ * "March 2024 - current", the one wording for an employment period.
+ *
+ * <p>It read "2024-03 to now", which is the shape of a database column rather than of a sentence.
+ *
+ * <p>Deliberately NOT {@code employmentPeriod} in EmploymentTile: that one draws the candidate
+ * tiles on the identify screen, its abbreviated "Mar 2023 – Present" is pinned by its own unit
+ * test, and changing it would change a screen nobody asked about. Both exist on purpose; this is
+ * the one the review form's roles and the career editor's positions use, so those two agree.
+ */
+export function periodLabel(
+  start: string | null | undefined,
+  end: string | null | undefined,
+  ongoing: boolean,
+): string | null {
+  const from = monthYearLabel(start);
+  const to = ongoing ? "current" : monthYearLabel(end);
+  if (!from && !to) return null;
+  return `${from ?? "unknown"} - ${to ?? "unknown"}`;
+}
+
+/** The same line for a position somebody is still typing. */
+export function draftPeriod(d: PositionDraft): string {
+  if (!d.startDate && !d.endDate) return "Dates not stated";
+  return periodLabel(d.startDate, d.endDate, d.status === "ongoing") ?? "Dates not stated";
+}
+
+/**
+ * Why a position cannot be submitted, when the reason is the location.
+ *
+ * <p>Named rather than written twice, so the control can carry its own complaint instead of it
+ * appearing as a summary line at the foot of the block. It was printed at the bottom, which put it
+ * directly under "Dates (optional)" - and a reader given a red line beneath the dates reasonably
+ * concluded the dates were what was wrong, filled them in, and found the form still refusing.
+ */
+export const LOCATION_REQUIRED = "A location is needed";
+
+export function positionProblem(
+  d: PositionDraft,
+  original?: Employment,
+  opts?: {
+    /**
+     * Whether this form is asking for the period at all.
+     *
+     * <p>A start date is REQUIRED to add an employment: a job nobody can place in time cannot be
+     * matched to the people who worked under it, cannot be ordered against the roles around it,
+     * and cannot be told apart from a second spell at the same employer. "Dates (optional)" was
+     * simply wrong on the form that creates one.
+     *
+     * <p>But it is required only where the fields are ON SCREEN, which is what this says. The
+     * review form proposes an employment without asking for its period - it asks for the RATER'S
+     * period instead, and the role's own belongs to the career editor - so refusing there would
+     * be a dead Next button over a question nobody was shown.
+     */
+    requireStartDate?: boolean;
+  },
+): string | null {
   if (!d.title.trim()) return "A title is needed";
   if (!d.company.trim() && d.companyId === undefined) return "A company is needed";
+  /*
+    ADDITIONS ONLY, for the reason the location check below gives in full: V109 backfilled
+    nothing, so an employment recorded before it may have no dates, and demanding them from every
+    row on screen would stop somebody correcting a title until they invented a period for a job
+    they know nothing about. An invented date is worse than an absent one, because it reads as
+    something a person stated.
+  */
+  if (opts?.requireStartDate && isAddition(d) && !d.startDate) {
+    return "A start date is needed";
+  }
   if (d.startDate && d.endDate && d.endDate < d.startDate) {
     return "The end date is before the start date";
   }
@@ -382,7 +513,7 @@ export function positionProblem(d: PositionDraft, original?: Employment): string
 
     So: a position nobody is changing is not this submission's business, and is left alone.
   */
-  if (!isLocationSet(d.location) && hasChanges(d, original)) return "A location is needed";
+  if (!isLocationSet(d.location) && hasChanges(d, original)) return LOCATION_REQUIRED;
   return null;
 }
 
@@ -576,6 +707,126 @@ export function hasAnythingToSubmit(
 ): boolean {
   if (name.trim() && name.trim() !== originalName.trim()) return true;
   return drafts.some(d => !d.removed && changedFields(d, originalFor(d, originals)).length > 0);
+}
+
+/**
+ * One employer, with every position the form is holding for it.
+ *
+ * <p>The same shape the review form's role picker groups by, and for the same reason: two spells at
+ * one company are two rows on one card, not two cards. See `groupEmploymentsByCompany`, which does
+ * this for employments; this does it for drafts, which is a different type and may contain
+ * positions with no record behind them at all.
+ */
+export interface DraftEmployerGroup {
+  /** `c:<id>` for an employer with a company record, `n:<name>` otherwise, `new:<draft>` for one
+   *  being added at an employer we do not hold. Stable for as long as the form is open. */
+  key: string;
+  company: string;
+  companyId: number | undefined;
+  companyDomain: string | null;
+  companyLogoUrl: string | null;
+  companyBrandfetchIconUrl: string | null;
+  /** True once this group holds nothing but positions somebody added in this session. */
+  proposed: boolean;
+  drafts: PositionDraft[];
+}
+
+/**
+ * The tile a draft belongs in, which is decided by the RECORD and not by what has been typed.
+ *
+ * <p>A recorded position is keyed by the employment's own company, so correcting the company on it
+ * proposes a supersession without the card leaving the employer it is recorded under - which is
+ * the honest placement: the records still say the old employer until a moderator agrees.
+ *
+ * <p>An addition carries the key of the tile it was added in, or gets one of its own when it is a
+ * role at an employer we do not hold. Never derived from its typed company; see {@code employerKey}.
+ */
+export function employerTileKeyOf(d: PositionDraft, original: Employment | undefined): string {
+  if (d.employerKey) return d.employerKey;
+  const companyId = original ? original.companyId : null;
+  if (companyId != null) return `c:${companyId}`;
+  const name = (original ? original.company : d.company).trim().toLowerCase();
+  if (name) return `n:${name}`;
+  return `new:${d.key}`;
+}
+
+/**
+ * Drafts grouped into employer tiles, in first-appearance order.
+ *
+ * <p>First appearance rather than a sort, because the list handed in is already ordered - current
+ * positions first, then previous ones most recent first - and an employer's place is its most
+ * recent position's place. Sorting again here would be a second ordering to disagree with the
+ * profile's.
+ *
+ * <p>A position added in this session is appended to the drafts, so it lands at the foot of its
+ * employer's tile, and a role at a new employer lands in a tile of its own at the end: both are
+ * where the control that created them was pressed, which is where somebody is already looking.
+ *
+ * <p>The employer's identity - its name and its logo - is taken from the first RECORDED position in
+ * the group, because the logo belongs to the company and not to one job at it. A group with no
+ * record in it has only what has been typed, which is what its header then shows.
+ */
+export function groupDraftsByEmployer(
+  drafts: PositionDraft[],
+  originals: Map<string, Employment>,
+): DraftEmployerGroup[] {
+  const out: DraftEmployerGroup[] = [];
+  const byKey = new Map<string, DraftEmployerGroup>();
+
+  for (const d of drafts) {
+    if (d.removed) continue;
+    const originalKey = originalKeyOf(d);
+    const original = originalKey === null ? undefined : originals.get(originalKey);
+    const key = employerTileKeyOf(d, original);
+
+    let group = byKey.get(key);
+    if (!group) {
+      group = {
+        key,
+        company: "",
+        companyId: undefined,
+        companyDomain: null,
+        companyLogoUrl: null,
+        companyBrandfetchIconUrl: null,
+        proposed: true,
+        drafts: [],
+      };
+      byKey.set(key, group);
+      out.push(group);
+    }
+
+    /*
+      THE RECORD SPEAKS FOR THE EMPLOYER WHERE THERE IS ONE.
+
+      Taken from the employment rather than the draft so that typing over one card's company does
+      not retitle the tile the other positions at that employer are sitting in. Where the group has
+      no record at all - a role at an employer nobody has entered yet - the draft is all there is,
+      and the header follows what is typed into it, as the review form's own added tile does.
+    */
+    if (original) {
+      if (group.proposed) {
+        group.company = original.company ?? "";
+        group.companyId = original.companyId ?? undefined;
+        group.companyDomain = original.companyDomain ?? null;
+        group.companyLogoUrl = original.companyLogoUrl ?? null;
+        group.proposed = false;
+      }
+      group.company ||= original.company ?? "";
+      group.companyId ??= original.companyId ?? undefined;
+      group.companyDomain ??= original.companyDomain ?? null;
+      group.companyLogoUrl ??= original.companyLogoUrl ?? null;
+    } else if (group.proposed) {
+      group.company = d.company;
+      group.companyId ??= d.companyId;
+      group.companyDomain ??= d.companyDomain ?? null;
+      group.companyLogoUrl ??= d.companyLogoUrl ?? null;
+      group.companyBrandfetchIconUrl ??= d.companyBrandfetchIconUrl ?? null;
+    }
+
+    group.drafts.push(d);
+  }
+
+  return out;
 }
 
 /** Current positions first, then previous ones most recent first, which is the order shown. */

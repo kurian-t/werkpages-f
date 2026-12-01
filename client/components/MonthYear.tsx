@@ -30,9 +30,15 @@ export interface MonthYearProps {
   years: string[];
   /** Distinguishes the two selects for screen readers, e.g. "Start" / "End". */
   label: string;
+  /**
+   * Outlined in red, for a required period that has not been given when the form is asked to go
+   * on. Both selects, because an incomplete pair is as unanswered as an empty one: the component
+   * only emits a value when it holds a month AND a year.
+   */
+  invalid?: boolean;
 }
 
-export function MonthYear({ value, onChange, years, label }: MonthYearProps) {
+export function MonthYear({ value, onChange, years, label, invalid = false }: MonthYearProps) {
   const [year, setYear]   = useState(() => (value ? value.split("-")[0] : ""));
   const [month, setMonth] = useState(() => (value ? value.split("-")[1] : ""));
 
@@ -57,18 +63,20 @@ export function MonthYear({ value, onChange, years, label }: MonthYearProps) {
     <span className="flex items-center gap-2">
       <select
         aria-label={`${label} month`}
+        aria-invalid={invalid || undefined}
         value={month}
         onChange={(e) => emit(year, e.target.value)}
-        className={SELECT_CLASS}
+        className={`${SELECT_CLASS} ${invalid ? "border-red-500" : ""}`}
       >
         <option value="">Month</option>
         {MONTHS.map((m, i) => <option key={m} value={m}>{MONTH_LABELS[i]}</option>)}
       </select>
       <select
         aria-label={`${label} year`}
+        aria-invalid={invalid || undefined}
         value={year}
         onChange={(e) => emit(e.target.value, month)}
-        className={SELECT_CLASS}
+        className={`${SELECT_CLASS} ${invalid ? "border-red-500" : ""}`}
       >
         <option value="">Year</option>
         {years.map((y) => <option key={y} value={y}>{y}</option>)}

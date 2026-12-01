@@ -723,7 +723,32 @@ export function groupEmploymentsByCompany(employments: Employment[]): CompanyGro
   const out: CompanyGroup[] = [];
   const byKey = new Map<string, CompanyGroup>();
 
-  for (const e of employments) {
+  /*
+    MOST RECENT FIRST, THE SAME ORDER THE CAREER TRAJECTORY USES.
+
+    The employments arrive in whatever order the query produced, which is not the order the career
+    history endpoint returns for the same person - so the same four jobs read top to bottom one way
+    on the profile and another way on the form that asks about them, and the employer tiles came
+    out in a different order again because they follow whichever role was seen first.
+
+    Sorted here rather than in the query because this is what both pickers group with, so one sort
+    fixes both and no consumer can be left on the old order.
+
+    A job with no start date cannot be placed, so it goes after the ones that can rather than
+    pretending to be the oldest. Ties fall to the newer record, which is what the profile does.
+  */
+  const byRecency = [...employments].sort((a, b) => {
+    const as = a.startDate ?? "";
+    const bs = b.startDate ?? "";
+    if (as !== bs) {
+      if (!as) return 1;
+      if (!bs) return -1;
+      return as < bs ? 1 : -1;
+    }
+    return (b.roleId ?? 0) - (a.roleId ?? 0);
+  });
+
+  for (const e of byRecency) {
     const key = e.companyId != null
       ? `c:${e.companyId}`
       : `n:${(e.company ?? "").trim().toLowerCase()}`;

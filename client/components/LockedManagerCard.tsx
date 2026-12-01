@@ -1,7 +1,7 @@
 import { Lock, Star } from "lucide-react";
 import { isTopRated, topRatedTitleClearance } from "@/lib/topRated";
 import { TopRatedPill } from "@/components/TopRatedPill";
-import { ManagerAvatar, CompanyRow, CompanyLogoImg } from "./ManagerCard";
+import { CompanyRow, CompanyLogoImg } from "./ManagerCard";
 import { ManagerTile } from "@/components/ManagerTile";
 import { Stars } from "@/components/Stars";
 
@@ -103,15 +103,18 @@ export default function LockedManagerCard({ boss, isLoggedIn: _isLoggedIn, narro
         </div>
       )}
 
-      {teaser ? (
-        <div className={`h-16 w-16 flex-shrink-0 rounded-2xl ${teaser.color} flex items-center justify-center blur-sm`}>
-          <span className="text-xl font-bold text-white">{teaser.initials}</span>
-        </div>
-      ) : (
-        <ManagerAvatar name={boss.name} />
-      )}
+      {/*
+        NO INITIALS BOX, as on every other manager tile.
 
-      <h3 className={`mt-3 truncate text-[15px] font-semibold text-foreground leading-tight ${
+        It carried nothing the name beside it did not already say, and it put a second mark on a
+        card whose company logo is the mark that identifies anything. The teaser's blurred box
+        goes with it: a teaser is this tile behind a blur, so a square here and none on the real
+        one would make the blur itself the difference somebody notices.
+
+        The name takes the room back - a step larger, and wrapping rather than truncating,
+        because a name is the one field on this card that must never be cut off.
+      */}
+      <h3 className={`text-base font-semibold text-foreground leading-tight break-words ${
         teaser ? "blur-sm pr-16" : topRatedTitleClearance(boss.overallRating, boss.reviewsCount)
       }`}>
         {teaser ? teaser.name : boss.name}

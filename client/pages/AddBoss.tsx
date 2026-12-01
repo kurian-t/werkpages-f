@@ -1761,8 +1761,8 @@ export default function AddBoss() {
                   <p className="text-xs text-muted-foreground">Your rating reflects your personal experience. All feedback is structured and opinion-based.</p>
                   <ul className="mt-2 space-y-1">
                     {[
-                      "One review per role / time period",
-                      "Duplicate or overlapping reviews are automatically blocked",
+                      "One review per role at a company",
+                      "A second review of a role you have already rated is blocked",
                       "No written reviews, only structured ratings",
                     ].map(item => (
                       <li key={item} className="flex items-center gap-2 text-xs text-muted-foreground">

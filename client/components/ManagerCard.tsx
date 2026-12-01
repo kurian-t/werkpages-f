@@ -283,13 +283,22 @@ export default function ManagerCard({ boss, isPending = false, to }: ManagerCard
           being the one surface that awarded the badge off a single five-star review. */}
       <TopRatedPill rating={rating} reviewCount={boss.reviews} hidden={isPending} />
 
-      {/* Row 1: avatar + name */}
-      <div className="flex min-w-0 items-center gap-3 mb-3">
-        <div className="flex-shrink-0">
-          <ManagerAvatar name={boss.name} size="sm" />
-        </div>
+      {/*
+        ROW 1: THE NAME, AND NO INITIALS BOX.
+
+        The coloured square carried nothing: the two letters in it were the first letters of the
+        name printed beside it, in a colour derived from that same name. What it did do was put a
+        second mark on a card that already has one - the company's logo - and the company's logo
+        is the one that identifies something. Two marks, one of them decorative, and the
+        decorative one came first and was the brightest thing on the tile.
+
+        The name takes the room back: a step larger, and it WRAPS rather than truncating, because
+        a name is the one field on this card that must never be cut off. Everything else is
+        unchanged, the company row and its logo included.
+      */}
+      <div className="min-w-0 mb-3">
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold text-foreground group-hover:text-[#6d28d9] transition-colors leading-tight truncate">
+          <h3 className="text-base font-semibold text-foreground group-hover:text-[#6d28d9] transition-colors leading-tight break-words">
             {boss.name}
           </h3>
           {isPending && (

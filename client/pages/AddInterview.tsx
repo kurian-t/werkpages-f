@@ -7,8 +7,8 @@ import { Layout } from "@/components/Layout";
 import { toast } from "sonner";
 import API_BASE from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
-import { RoleAutocomplete } from "@/components/RoleAutocomplete";
-import { CollapsibleField, RequiredMark } from "@/components/FormFields";
+import { TitleField } from "@/components/TitleField";
+import { RequiredMark } from "@/components/FormFields";
 import { LocationField } from "@/components/LocationField";
 import { AttestationCard } from "@/components/RatingFormParts";
 import { LocationValue, EMPTY_LOCATION, declaredPayload, orUserGeo } from "@/lib/location";
@@ -84,7 +84,8 @@ export default function AddInterview() {
   /* Links a captured draft to the submission that follows, so finishing the form removes it. */
   const draftTokenRef = useRef<string | null>(null);
   /* Which collapsible field is open. One slot, so two are never half-edited at once. */
-  const [openField, setOpenField] = useState<"role" | "length" | "location" | null>(null);
+  /* Only the location folds now: the two text fields above it stay open. See FormField. */
+  const [openField, setOpenField] = useState<"location" | null>(null);
   /** First-hand experience, confirmed before anything is stored. */
   const [attested, setAttested] = useState(false);
   /*
@@ -588,37 +589,23 @@ export default function AddInterview() {
 
                 <div className="grid gap-5 sm:grid-cols-2">
                   {/*
-                    The same shell the manager form's fields use: an answer collapses to a line with
-                    a pencil, and Done puts it back. This form used to render a bare box instead, so
-                    the same question behaved differently depending on which page you were on.
+                    THE SAME FIELD THE MANAGER FORMS ASK THE TITLE WITH, not a bare box.
+
+                    A role somebody interviewed for and a manager's title are the same kind of
+                    thing, drawn from the same vocabulary, so letting them diverge would defeat
+                    the normalization - and this form did render a bare box once, which is how
+                    the same question came to behave differently depending on the page.
+
+                    The answer collapses to a line, and choosing a role from the list closes the
+                    field on it.
                   */}
-                  <CollapsibleField
+                  <TitleField
                     id="interview-role"
                     label="Role"
-                    required
-                    display={draft.roleCategory ?? ""}
-                    editing={openField === "role"}
-                    onEditStart={() => setOpenField("role")}
-                    onEditDone={() => setOpenField(null)}
-                    onRestore={previous => update("roleCategory", previous)}
-                    error={errors.roleCategory
-                      ? <p className="mt-1 text-xs text-red-600">{errors.roleCategory}</p>
-                      : undefined}
-                  >
-                    {/*
-                      Same typeahead as the manager title field, drawing on the same vocabulary -
-                      a role someone interviewed for and a manager's title are the same kind of
-                      thing, and letting them diverge would defeat the normalization.
-                    */}
-                    <RoleAutocomplete
-                      id="interview-role"
-                      value={draft.roleCategory ?? ""}
-                      onChange={(val) => update("roleCategory", val)}
-                      maxLength={100}
-                      placeholder="e.g. Engineering Manager"
-                      className={INPUT}
-                    />
-                  </CollapsibleField>
+                    value={draft.roleCategory ?? ""}
+                    onChange={(val) => update("roleCategory", val)}
+                    error={errors.roleCategory}
+                  />
 
                   {/*
                     The same location control every other contribution form uses, not a bare
@@ -642,17 +629,10 @@ export default function AddInterview() {
                     the label and restores the stored value, which are different things here:
                     "2-4 weeks" is what a reader sees, "2_4_weeks" is what Cancel has to put back.
                   */}
-                  <CollapsibleField
-                    id="interview-length"
+                  <FormField
+                    htmlFor="interview-length"
                     label="How long did it take?"
                     required
-                    display={draft.processLength ? PROCESS_LENGTH_LABELS[draft.processLength] : ""}
-                    value={draft.processLength ?? ""}
-                    editing={openField === "length"}
-                    onEditStart={() => setOpenField("length")}
-                    onEditDone={() => setOpenField(null)}
-                    onRestore={previous =>
-                      update("processLength", (previous || null) as ProcessLength | null)}
                   >
                     <select
                       id="interview-length"
@@ -665,7 +645,7 @@ export default function AddInterview() {
                         <option key={length} value={length}>{PROCESS_LENGTH_LABELS[length]}</option>
                       ))}
                     </select>
-                  </CollapsibleField>
+                  </FormField>
                 </div>
 
                 {/*

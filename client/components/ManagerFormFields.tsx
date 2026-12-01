@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Check, X } from "lucide-react";
 import { CompanyField } from "@/components/CompanyField";
-import { CollapsibleField, FormTextInput, RequiredMark } from "@/components/FormFields";
-export { CollapsibleField, FormTextInput } from "@/components/FormFields";
+import { tileFrame } from "@/components/TileShell";
+import { FormTextInput, RequiredMark } from "@/components/FormFields";
+import { FormField } from "@/components/RatingInput";
+export { FormTextInput } from "@/components/FormFields";
 import { LocationField } from "@/components/LocationField";
-import { RoleAutocomplete } from "@/components/RoleAutocomplete";
+import { TitleField } from "@/components/TitleField";
 import { LocationValue, formatLocation } from "@/lib/location";
 
 /**
@@ -63,46 +65,34 @@ export interface ManagerDetailsValue {
 
 // ── The block itself ──────────────────────────────────────────────────────────
 
-export function ManagerIdentityFields({
-  value,
-  onChange,
-  /** Locked when the subject already exists: rating a manager cannot change who they are. */
-  lockName,
-  open,
-  onOpen,
-  onClose,
-  companyId,
-  companyName,
-  companyLogoUrl,
-  onCompanyIdChange,
-  onCompanySuggestionSelect,
-  showStatus = true,
+/**
+ * WHO IS BEING RATED, stated rather than asked.
+ *
+ * <p>Extracted from {@link ManagerIdentityFields} so a caller can place it on its own: the review
+ * form shows it above the role tiles, where the rest of the identity fields belong inside the
+ * "add a different role" tile. Section 46 - the control that answers "who is this" is written
+ * once, not copied to sit in a second place.
+ */
+export function LockedSubjectName({
+  firstName,
+  lastName,
   idPrefix = "manager",
-  titleError,
-  companyHint,
-  locationError,
+  lockTitle = "The manager cannot be changed from inside a opinion",
 }: {
-  value: ManagerDetailsValue;
-  onChange: (next: Partial<ManagerDetailsValue>) => void;
-  lockName: boolean;
-  open: ManagerField | null;
-  onOpen: (field: ManagerField) => void;
-  onClose: () => void;
-  companyId?: number | null;
-  companyName?: string;
-  companyLogoUrl?: string;
-  onCompanyIdChange?: (id: number | undefined) => void;
-  onCompanySuggestionSelect?: (name: string, logoUrl: string | undefined) => void;
-  /** Retired / active. The review form has no use for it — a reviewer is not restating the
-   *  manager's employment status, they are describing a period they already dated. */
-  showStatus?: boolean;
+  firstName: string;
+  lastName: string;
   idPrefix?: string;
-  titleError?: React.ReactNode;
-  companyHint?: React.ReactNode;
-  /** Why the location is not acceptable. Passed through to the shared LocationField. */
-  locationError?: string;
+  /**
+   * Why the lock is there, for the pointer.
+   *
+   * <p>A prop because the reason differs by form and the reason is the whole point of saying
+   * anything: a rating cannot change who it is about, while the career editor cannot change a
+   * name at all - a wrong name is reported, not retyped. Section 46's rule for a shared control
+   * that nearly fits: a prop here, not a second lock drawn on the other form.
+   */
+  lockTitle?: string;
 }) {
-  const fullName = `${value.firstName} ${value.lastName}`.trim();
+  const fullName = `${firstName} ${lastName}`.trim();
   /*
     A locking caller has one string, not two - a manager profile stores "Satya Nadella", and a
     review is about that person rather than about a first and last name somebody typed. Split on
@@ -114,13 +104,6 @@ export function ManagerIdentityFields({
   const lockedLastName  = nameCut === -1 ? "" : fullName.slice(nameCut + 1);
 
   return (
-    <div className="space-y-5">
-      {/*
-        One line when locked, two inputs when not. A reviewer sees who they are rating; somebody
-        adding a manager is the one supplying the name, so for them it behaves like every other
-        field on the form.
-      */}
-      {lockName ? (
         /*
           The two name boxes, inside the one card, with the lock on the card.
 
@@ -131,10 +114,15 @@ export function ManagerIdentityFields({
           The lock sits on the card, in the slot every other field puts its "Edit details" control
           in: it answers the same question that control answers, and a field that simply lacks the
           control everything around it has reads as an oversight rather than as a decision.
+
+          THE SAME TILE THE ROLES BELOW IT ARE DRAWN WITH, and white rather than tinted. It sat on
+          a muted fill with the name in the muted grey, so the one thing on the screen that says
+          WHO is being rated was the faintest thing on it. White, framed and shadowed reads as a
+          stated fact; a grey wash under grey text reads as something switched off.
         */
         <div>
           <label className="mb-2 block text-sm font-semibold text-foreground">Manager</label>
-          <div className="rounded-lg border border-border bg-muted/20 px-3 py-2">
+          <div className="px-3 py-2.5" style={tileFrame()}>
             <div className="flex items-center gap-3">
               {/*
                 The shared input, in read-only mode - not a lookalike. A hand-rolled copy is how
@@ -166,7 +154,7 @@ export function ManagerIdentityFields({
               <span
                 data-testid={`${idPrefix}-name-locked`}
                 className="flex flex-shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground"
-                title="The manager cannot be changed from inside a opinion"
+                title={lockTitle}
               >
                 <span aria-hidden="true">🔒</span>
                 Locked
@@ -174,23 +162,88 @@ export function ManagerIdentityFields({
             </div>
           </div>
         </div>
+  );
+}
+
+export function ManagerIdentityFields({
+  value,
+  onChange,
+  /** Locked when the subject already exists: rating a manager cannot change who they are. */
+  lockName,
+  open,
+  onOpen,
+  onClose,
+  companyId,
+  companyName,
+  companyLogoUrl,
+  onCompanyIdChange,
+  onCompanySuggestionSelect,
+  showStatus = true,
+  showName = true,
+  idPrefix = "manager",
+  titleError,
+  companyHint,
+  locationError,
+}: {
+  value: ManagerDetailsValue;
+  onChange: (next: Partial<ManagerDetailsValue>) => void;
+  lockName: boolean;
+  open: ManagerField | null;
+  onOpen: (field: ManagerField) => void;
+  onClose: () => void;
+  companyId?: number | null;
+  companyName?: string;
+  companyLogoUrl?: string;
+  onCompanyIdChange?: (id: number | undefined) => void;
+  onCompanySuggestionSelect?: (name: string, logoUrl: string | undefined) => void;
+  /** Retired / active. The review form has no use for it — a reviewer is not restating the
+   *  manager's employment status, they are describing a period they already dated. */
+  showStatus?: boolean;
+  /**
+   * The subject's name block.
+   *
+   * <p>False when a caller has already stated who is being rated somewhere else on the screen.
+   * The review form's role picker does: the locked name sits above the role tiles, because the
+   * person is settled before the question "which of their jobs" can be asked, and the rest of
+   * these fields only appear inside the "add a different role" tile. Defaults true, so every
+   * existing caller renders exactly as before.
+   */
+  showName?: boolean;
+  idPrefix?: string;
+  titleError?: React.ReactNode;
+  companyHint?: React.ReactNode;
+  /** Why the location is not acceptable. Passed through to the shared LocationField. */
+  locationError?: string;
+}) {
+  const fullName = `${value.firstName} ${value.lastName}`.trim();
+  /*
+    A locking caller has one string, not two - a manager profile stores "Satya Nadella", and a
+    review is about that person rather than about a first and last name somebody typed. Split on
+    the first space so the two boxes line up with the two the add form asks for; a name with no
+    space is a first name, which is what was stored.
+  */
+  const nameCut = fullName.indexOf(" ");
+  const lockedFirstName = nameCut === -1 ? fullName : fullName.slice(0, nameCut);
+  const lockedLastName  = nameCut === -1 ? "" : fullName.slice(nameCut + 1);
+
+  return (
+    <div className="space-y-5">
+      {/*
+        One line when locked, two inputs when not. A reviewer sees who they are rating; somebody
+        adding a manager is the one supplying the name, so for them it behaves like every other
+        field on the form.
+      */}
+      {showName && (lockName ? (
+        <LockedSubjectName
+          firstName={value.firstName}
+          lastName={value.lastName}
+          idPrefix={idPrefix}
+        />
       ) : (
-        <CollapsibleField
-          id={`${idPrefix}-first-name`}
+        <FormField
+          htmlFor={`${idPrefix}-first-name`}
           label="Name"
           required
-          display={fullName}
-          editing={open === "name"}
-          onEditStart={() => onOpen("name")}
-          onEditDone={onClose}
-          onRestore={previous => {
-            // The line is "First Last", so the first space separates them. A name with no space
-            // restores as a first name, which is what was typed.
-            const cut = previous.indexOf(" ");
-            onChange(cut === -1
-              ? { firstName: previous, lastName: "" }
-              : { firstName: previous.slice(0, cut), lastName: previous.slice(cut + 1) });
-          }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <FormTextInput
@@ -212,41 +265,32 @@ export function ManagerIdentityFields({
               maxLength={50}
             />
           </div>
-        </CollapsibleField>
-      )}
-
-      <CollapsibleField
-        id={`${idPrefix}-title`}
-        label="Title"
-        required
-        display={value.title}
-        editing={open === "title"}
-        onEditStart={() => onOpen("title")}
-        onEditDone={onClose}
-        onRestore={previous => onChange({ title: previous })}
-        error={titleError}
-      >
-        {/*
-          Suggesting spellings other people already used is what stops "Sr. Mgr" and "Snr Manager"
-          being invented in the first place. The review form used a bare text box and therefore
-          invented them; free text still goes through either way.
-        */}
-        <RoleAutocomplete
-          name="title"
-          id={`${idPrefix}-title`}
-          value={value.title}
-          onChange={val => onChange({ title: val })}
-          placeholder="e.g., Engineering Manager"
-          maxLength={100}
-          className="w-full rounded-lg border border-border bg-background px-4 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[#2e0562]"
-        />
-      </CollapsibleField>
+        </FormField>
+      ))}
 
       {/*
-        CompanyField and LocationField are NOT wrapped in CollapsibleField: they already are
-        collapsible fields, each with its own pencil, its own Done and - in the company's case -
-        its logo on the collapsed line. Wrapping them nested the pattern inside itself and threw
-        the logo away. The shell exists for the fields that did not have one.
+        The shared title field. Suggesting spellings other people already used is what stops
+        "Sr. Mgr" and "Snr Manager" being invented in the first place, and the field closes on the
+        one that is chosen.
+      */}
+      <TitleField
+        id={`${idPrefix}-title`}
+        name="title"
+        value={value.title}
+        onChange={val => onChange({ title: val })}
+        /* This form's own wording, kept. The career editor says "e.g." without the comma, and
+           copy is not the shared field's to standardise. */
+        placeholder="e.g., Engineering Manager"
+        error={titleError}
+      />
+
+      {/*
+        The title, the company and the location each collapse to the answer, and the plain text
+        boxes above do not.
+
+        Each of the three is a card stating what was matched rather than what was typed, with - in
+        the company's case - its logo on the line, which is what makes folding worth a press. A
+        name has nothing to state beyond itself; see FormField.
       */}
       <div>
         <label htmlFor="company-field" className="mb-2 block text-sm font-semibold text-foreground">
@@ -390,6 +434,7 @@ export function WorkTimelineFields({
   disableCurrentReason,
   heading,
   subheading,
+  compact = false,
   problem,
 }: {
   from: MonthYear;
@@ -402,11 +447,35 @@ export function WorkTimelineFields({
   disableCurrentReason?: string | null;
   heading?: string;
   subheading?: string;
+  /**
+   * Sized for a card rather than for a step of its own.
+   *
+   * <p>The review form asks this inside the role card that holds the chosen answer, where a 22px
+   * page heading would outweigh the role it is asking about. Same questions, same copy, same
+   * validation: only the type scale and the gaps differ, which is why this is a prop here and not
+   * a second block somewhere else - section 46.
+   *
+   * <p>Constant per call site, so the heading element never swaps at runtime. Nothing here holds a
+   * caret, but a tree that changes shape underneath a live field is the bug class this product
+   * keeps re-introducing, and it is not worth being casual about.
+   */
+  compact?: boolean;
   /** A caller-specific complaint - an overlap with another of their own reviews, say. */
   problem?: React.ReactNode;
 }) {
   const noFrom = !from.month && !from.year;
-  const currentDisabled = noFrom || !!disableCurrentReason;
+  /*
+    A DISABLED CONTROL MUST NEVER BE THE ONE THING THAT WOULD CLEAR THE REFUSAL.
+
+    Reported on 2026-11-30: "I can't uncheck current box :( I can't select next." The caller
+    disabled this whenever the period was refused - and with Current ticked the To selects are not
+    rendered at all, so the form refused over a period the reader had no control left to change on
+    either half of the question. The only way out was to abandon the form.
+
+    Turning it OFF is therefore always allowed. A reason can stop it being turned ON and nothing
+    more. The refusal itself is still the caller's to make and to explain.
+  */
+  const currentDisabled = noFrom || (!current && !!disableCurrentReason);
 
   const ownProblem = (() => {
     const fromVal = monthYearValue(from);
@@ -420,16 +489,31 @@ export function WorkTimelineFields({
     return null;
   })();
 
+  /*
+    COMPACT MEANS THE QUESTION SITS ON ITS FIELDS.
+
+    A step of its own can afford to breathe; inside a role's card the gap between "When did you
+    work with them?" and the From row read as a break between two separate things rather than a
+    question and its answer.
+  */
   return (
-    <div className="space-y-8">
+    <div className={compact ? "space-y-2" : "space-y-8"}>
       {heading && (
         <div>
-          <h2 className="text-[22px] font-semibold text-foreground">{heading}</h2>
-          {subheading && <p className="mt-1 text-sm text-muted-foreground">{subheading}</p>}
+          {compact ? (
+            <h3 className="text-[15px] font-semibold text-foreground">{heading}</h3>
+          ) : (
+            <h2 className="text-[22px] font-semibold text-foreground">{heading}</h2>
+          )}
+          {subheading && (
+            <p className={`mt-1 text-muted-foreground ${compact ? "text-xs" : "text-sm"}`}>
+              {subheading}
+            </p>
+          )}
         </div>
       )}
 
-      <div className="grid gap-6 sm:grid-cols-2">
+      <div className={`grid sm:grid-cols-2 ${compact ? "gap-4" : "gap-6"}`}>
         <div>
           {/*
             RequiredMark, not a typed asterisk. A literal "*" inside text-foreground inherits the

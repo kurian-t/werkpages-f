@@ -67,8 +67,16 @@ export function FormField({
 }: {
   label: string;
   children: React.ReactNode;
-  error?: string;
-  hint?: string;
+  /**
+   * A sentence, or a caller's own element.
+   *
+   * <p>A string is wrapped and styled here, so the three forms that pass one keep exactly what
+   * they had. Anything else is rendered as given: the fields that moved off the collapse-with-a
+   * pencil shell bring errors that are already elements, and wrapping one in this component's own
+   * paragraph would nest a <p> inside a <p>.
+   */
+  error?: React.ReactNode;
+  hint?: React.ReactNode;
   required?: boolean;
   /** Id of the control this labels. Without it the label is decoration, not a label. */
   htmlFor?: string;
@@ -79,9 +87,13 @@ export function FormField({
         {label}
         {required && <RequiredMark />}
       </label>
-      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+      {typeof hint === "string"
+        ? <p className="text-xs text-muted-foreground">{hint}</p>
+        : hint}
       {children}
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {typeof error === "string"
+        ? <p role="alert" className="text-xs text-destructive">{error}</p>
+        : error}
     </div>
   );
 }

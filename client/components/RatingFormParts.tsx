@@ -1,6 +1,7 @@
 import React from "react";
 import { Edit2 } from "lucide-react";
 import { RatingInput } from "@/components/RatingInput";
+import { tileDivider } from "@/components/TileShell";
 
 /**
  * The pieces every rating form opens with.
@@ -135,6 +136,8 @@ export function FormSubjectCard({
   nameTestId,
   children,
   layout = "stacked",
+  pressToEdit = false,
+  invalid = false,
 }: {
   name: string;
   detail?: string;
@@ -169,17 +172,50 @@ export function FormSubjectCard({
    * rather than spanning the form. "stacked" is the manager review's own full-width shape.
    */
   layout?: "stacked" | "inline";
+  /**
+   * The summary row IS the control: pressing anywhere on it starts editing, and there is no
+   * pencil, no "Edit details" and no Done.
+   *
+   * <p>For a field that closes itself - on a pick, or when focus leaves - those controls only
+   * ever repeated what had already happened, and three of them on one form is chrome around
+   * something that reads better as an answer. The caller owns the closing; this owns the opening.
+   */
+  pressToEdit?: boolean;
+  /**
+   * Outlined in red, for a required answer that is missing when the form is asked to go on.
+   *
+   * <p>Here rather than on each field, because the title, the company and the location are all
+   * drawn with this card and three copies of "which border colour means unanswered" is how they
+   * end up three different reds. The outline is the whole message: a sentence under the card
+   * saying the field above it is empty tells a reader what they can already see.
+   */
+  invalid?: boolean;
 }) {
   return (
-    <div className={`rounded-lg border border-border bg-muted/20 ${
-      layout === "inline" ? "px-3 py-2" : "px-4 py-4"
-    }`}>
+    <div
+      aria-invalid={invalid || undefined}
+      className={`rounded-lg border bg-muted/20 ${
+        invalid ? "border-red-500" : "border-border"
+      } ${layout === "inline" ? "px-3 py-2" : "px-4 py-4"}`}
+    >
       {/*
         Edits happen in place: the summary is replaced by the fields, and "Done editing" puts it
         back. Not a field revealed underneath the summary - that leaves the old value sitting above
         the new one, and the manager review has never done it that way.
       */}
       {!editing ? (
+        pressToEdit ? (
+          /* One tree either way; pressToEdit is constant per call site, so nothing swaps. */
+          <button
+            type="button"
+            onClick={onEditStart}
+            aria-label={editLabel}
+            className="flex w-full min-w-0 items-center gap-2 text-left"
+          >
+            {logo}
+            <span data-testid={nameTestId} className="truncate text-sm font-semibold text-foreground">{name}</span>
+          </button>
+        ) : (
         <div className="flex items-center justify-between gap-3">
           {layout === "inline" ? (
             /* Logo then name on one row, the way a company reads everywhere else on the site. */
@@ -206,6 +242,7 @@ export function FormSubjectCard({
             </button>
           ) : action}
         </div>
+        )
       ) : (
         <div className="space-y-3">
           {children}
@@ -327,12 +364,22 @@ export function RatingRow({
   value,
   onChange,
   required = true,
+  showValue = false,
 }: {
   label: string;
   hint?: string;
   value: number | null;
   onChange: (value: number) => void;
   required?: boolean;
+  /**
+   * The chosen score in figures, beside the stars.
+   *
+   * <p>A prop rather than a second row component. The manager review forms drew their own row
+   * for years precisely because this one did not show the number, and a fork over one span is
+   * how two controls asking the same question end up with different stars, different sizes and
+   * different wording for "not answered yet".
+   */
+  showValue?: boolean;
 }) {
   return (
     <div className="border-b border-border pb-4 last:border-b-0">
@@ -343,10 +390,76 @@ export function RatingRow({
         </div>
         <div className="flex flex-shrink-0 items-center gap-3">
           <RatingInput value={value} onChange={onChange} ariaLabelPrefix={label} />
-          {required && value == null && (
+          {showValue && value != null && value > 0 && (
+            <span className="text-sm font-semibold tabular-nums text-foreground">{value}/5</span>
+          )}
+          {required && (value == null || value === 0) && (
             <span className="text-xs font-medium text-destructive">Required</span>
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+
+/**
+ * THE RATINGS, AS THE BODY OF A TILE.
+ *
+ * <h2>Why this exists</h2>
+ *
+ * <p>Step one of a review is a tile: the person, the employer, the role, and what that step asks
+ * inside it. Step two was a bare column of ten labels and ten sets of stars, so the two halves of
+ * one contribution looked like two different products - reported as exactly that, twice: "1/2
+ * looks like a tile and 2/2 looks like a form with the stars", then "it has to look like it's
+ * part of the tile".
+ *
+ * <p>So it is not a card of its own. It goes inside {@code TileSubjectCard}, in the place the
+ * period occupies on the step before, and the tile around it is the same tile.
+ *
+ * <h2>The counter</h2>
+ *
+ * <p>Ten required questions in a column give no sense of how far along somebody is, and the only
+ * feedback was a Submit button that stayed dead for reasons further up the page. The count says
+ * where they are before they press anything.
+ *
+ * <p>It counts what has a score, not what has been touched, which is the same thing the submit
+ * check asks - so the tile cannot read "10 of 10" while the form refuses.
+ */
+export function RatingsBlock({
+  title = "Your ratings",
+  blurb,
+  categories,
+  valueOf,
+  onChange,
+}: {
+  title?: string;
+  blurb: string;
+  categories: readonly string[];
+  valueOf: (category: string) => number | null;
+  onChange: (category: string, value: number) => void;
+}) {
+  const rated = categories.filter((c) => (valueOf(c) ?? 0) > 0).length;
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-[13px] font-semibold leading-tight text-slate-900">{title}</p>
+        <p className="shrink-0 text-[11px] font-medium tabular-nums text-slate-400">
+          {rated} of {categories.length} rated
+        </p>
+      </div>
+      <p className="mt-0.5 text-[11px] text-slate-400">{blurb}</p>
+
+      <div className="mt-3 space-y-4 pt-3" style={tileDivider}>
+        {categories.map((category) => (
+          <RatingRow
+            key={category}
+            label={category}
+            value={valueOf(category)}
+            onChange={(value) => onChange(category, value)}
+            showValue
+          />
+        ))}
       </div>
     </div>
   );

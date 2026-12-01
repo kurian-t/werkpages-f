@@ -781,4 +781,54 @@ test.describe("Career history editor", () => {
     expect(body.positions).toHaveLength(1);
     expect(body.positions[0].roleId).toBe(41);
   });
+
+  /**
+   * THE PENDING-EDIT BANNER HAS TO APPEAR WITHOUT A RELOAD.
+   *
+   * <p>Reported on 2026-11-30: a career-trajectory contribution was submitted, the toast confirmed
+   * it had been sent, and the profile showed no sign of it. The banner only turned up on a refresh.
+   *
+   * <p>The cause was a missing invalidation: "Edit pending review" is rendered from the
+   * ["manager-pending-edits", id] query, and the editor's onSubmitted refreshed only the manager
+   * itself, so the empty list cached when the page loaded survived the submission.
+   *
+   * <p>Why the assertion matters: that banner is the only thing on the page that distinguishes
+   * "saved, waiting on review" from "nothing happened". Somebody who happened to reload was
+   * reassured and somebody who did not was left believing their contribution had been dropped,
+   * which is how the same change gets submitted three times.
+   *
+   * <p>The row below carries no newTitle or newCompany on purpose. A career-editor contribution's
+   * legacy summary columns are all null, so the heading IS the whole banner for this kind of
+   * change, and a test that mocked a legacy-shaped row would prove nothing about this journey.
+   */
+  test("the pending-edit banner appears as soon as a contribution is sent, with no reload", async ({ page }) => {
+    await setup(page);
+
+    // Empty before the submission and populated after it, exactly as the server behaves. Flipped
+    // from the POST itself rather than from the click, so the route cannot answer the refetch with
+    // a row the backend has not been asked for yet.
+    let sent = false;
+    page.on("request", req => {
+      if (req.method() === "POST" && req.url().includes("/career-edit")) sent = true;
+    });
+    await page.route(`**/api/managers/${TEST_MANAGER_ID}/pending-edits`, route =>
+      route.fulfill({ json: { data: sent ? [{
+        id: "11111111-1111-1111-1111-111111111111",
+        newCompany: null,
+        newTitle: null,
+        newStatus: null,
+        newCountry: null,
+        newLinkedinUrl: null,
+        createdAt: new Date().toISOString(),
+      }] : [] } }));
+
+    await openEditor(page);
+    await expect(page.getByText("Edit pending review")).toHaveCount(0);
+
+    await page.locator("#manager-name").fill("Alexandra Johnson");
+    await page.getByTestId("submit-changes").click();
+
+    // No page.reload() anywhere in this test. That is the whole point of it.
+    await expect(page.getByText("Edit pending review")).toBeVisible();
+  });
 });

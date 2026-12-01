@@ -182,6 +182,33 @@ test.describe("Two reviews of the same manager @ci", () => {
 
     await expect(page.getByText(/already have a review that overlaps this period/i)).toBeVisible();
   });
+
+  /**
+   * AN OVERLAP IS SAID, AND THEN THE SAVE GOES THROUGH.
+   *
+   * <p>Reported on 2026-11-30: "I can't select next... you could work with someone at two
+   * different workplaces." The reader was blocked by this rule on the review form, and this
+   * editor held the same rule over Save Changes.
+   *
+   * <p>It is not the product's rule. The server refuses a second review of the SAME ROLE - one
+   * title and company per person per manager - and has never looked at whether the periods meet.
+   * Overlapping ones are ordinary: two roles at once, two employers at once, a contract running
+   * alongside a job, a move mid-quarter. The profile's role menu now offers "rate them in another
+   * role" outright, so the commonest way to meet the refusal was to accept that offer.
+   *
+   * <p>The notice stays, because an unintended overlap is still worth seeing. What goes is the
+   * refusal behind it.
+   */
+  test("an overlapping period is a caution, and the save still goes through", async ({ page }) => {
+    const earlier = review({ id: "review-2", workedFrom: "2019-01", workedUntil: "2020-06" });
+    await openTimeline(page, [review({ workedFrom: "2021-01", workedUntil: "2022-12" }), earlier]);
+
+    await dates(page).nth(1).selectOption("2019");
+
+    await expect(page.getByText(/already have a review that overlaps this period/i)).toBeVisible();
+    // The half that changed. This read toBeDisabled, and there was no way past it on this screen.
+    await expect(page.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+  });
 });
 
 test.describe("Unlinking a rating from the list @ci", () => {

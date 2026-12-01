@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useRef, useState, useEffect } from "react";
 import API_BASE from "@/lib/api";
 import { CompanyLogoImg } from "@/components/ManagerCard";
 import { CompanyAutocomplete } from "@/components/CompanyAutocomplete";
@@ -73,6 +73,7 @@ function rememberDomain(name: string, domain: string) {
  *    it is not a save.
  */
 export function CompanyField({
+  invalid = false,
   value,
   onChange,
   onCompanyIdChange,
@@ -88,6 +89,8 @@ export function CompanyField({
   hint,
   inputClassName,
 }: {
+  /** Outlined in red when this required answer is missing. See FormSubjectCard. */
+  invalid?: boolean;
   value: string;
   onChange: (value: string) => void;
   onCompanyIdChange?: (id: number | undefined) => void;
@@ -122,6 +125,7 @@ export function CompanyField({
   */
   const fieldId = "company-field";
   const [editing, setEditing] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   /*
     True while the reader is part-way through typing a name into the bare picker.
 
@@ -295,6 +299,8 @@ export function CompanyField({
       onSuggestionSelect={(name, logo) => {
         setTyping(false);
         setPicked({ name, logoUrl: logo });
+        /* Picked, so the question is answered and the field closes on it. */
+        setEditing(false);
         onSuggestionSelect?.(name, logo);
       }}
       /*
@@ -342,6 +348,7 @@ export function CompanyField({
           domain: (sug as any).domain,
           brandfetchIconUrl: (sug as any).brandfetchIconUrl,
         }));
+        setEditing(false);
         onSuggestionPicked?.(sug);
       }}
       placeholder={placeholder}
@@ -354,10 +361,47 @@ export function CompanyField({
     />
   );
 
+  /*
+    MOVING AWAY WITH THE MOUSE COUNTS AS MOVING AWAY.
+
+    The blur below covers the keyboard, but it can only fire when something inside the field had
+    focus - and this field opens by itself when it is empty, with the caret still wherever the
+    reader left it. A press elsewhere is what closing means for the mouse.
+
+    The suggestion rows sit in a portal, outside this element, so a press on one reaches here as
+    well - which is harmless: picking closes the field anyway, and the pick's own handler has
+    already run by then.
+  */
+  useEffect(() => {
+    if (!editing) return;
+    const away = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (!t || rootRef.current?.contains(t)) return;
+      setTyping(false);
+      setEditing(false);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  });
+
   return (
-    /* Named so a test can scope to this field: other cards on the same form - the country picker,
-       for one - also render an "Edit details" control. */
-    <div data-testid="company-field">
+    /* Named so a test can scope to this field. */
+    <div
+      ref={rootRef}
+      data-testid="company-field"
+      /*
+        Out of edit mode when focus leaves. The suggestion rows use pointerdown with
+        preventDefault, so the caret never leaves the field on a pick and this cannot fire in
+        the middle of one.
+      */
+      onBlur={e => {
+        if (!editing) return;
+        const next = e.relatedTarget as Node | null;
+        if (next && e.currentTarget.contains(next)) return;
+        setTyping(false);
+        setEditing(false);
+      }}
+    >
       {label && (
         <label htmlFor={fieldId} className="mb-2 block text-sm font-semibold text-foreground">
           {label} {required && <RequiredMark />}
@@ -366,6 +410,7 @@ export function CompanyField({
 
       {asCard ? (
         <FormSubjectCard
+          invalid={invalid}
           layout="inline"
           name={value || "Choose a company"}
           logo={
@@ -384,7 +429,13 @@ export function CompanyField({
           }
           editing={editing}
           onEditStart={() => setEditing(true)}
-          onEditDone={() => { setTyping(false); setEditing(false); }}
+          /*
+            NO DONE CONTROL, AND NO PENCIL. Choosing a company answers the question, so the field
+            closes on the pick; moving away closes it too. A control that only repeated what had
+            already happened was chrome on a card meant to read as an answer.
+          */
+          onEditDone={undefined}
+          pressToEdit
           /* Named for its field, like every other collapsible field on these forms. Several can be
              open at once, and controls that all announce themselves as "Edit details" tell a
              screen-reader user nothing about which one they are on. */

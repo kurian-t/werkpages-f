@@ -1,5 +1,13 @@
 import API_BASE from "@/lib/api";
 import { CareerEditor } from "@/components/CareerEditor";
+import { ReviewRoleChoice, proposalKeyOf } from "@/components/ReviewRoleChoice";
+import {
+  fetchManagerEmployments,
+  roleAwareSubmissionEnabled,
+  RoleAwareDisabledError,
+  type Employment,
+  type IdentitySelection,
+} from "@/lib/roleAwareSubmission";
 import { LockedOverlay, LockedPanelCard } from "@/components/LockedNotice";
 import { Stars } from "@/components/Stars";
 import { MIN_OPINIONS_FOR_CONFIDENCE } from "@/components/RatingColumns";
@@ -24,6 +32,7 @@ import { managerPath, companyPath } from "@/lib/urls";
 import { ManagerAvatar, CompanyLogoImg, getInitials, getAvatarColor } from "@/components/ManagerCard";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { useBodyScrollLock } from "@/hooks/useBodyScrollLock";
 import { useAnalytics } from "@/hooks/useAnalytics";
 import { consumePromptFollow } from "@/lib/contributionPrompt";
 import { AuthFlowModal } from "@/components/AuthFlowModal";
@@ -43,11 +52,11 @@ import { StarRating } from "@/components/StarRating";
 import { generateUsername } from "@/lib/validators";
 import { CareerTimeline } from "@/components/CareerTimeline";
 import { COUNTRIES, getCountryFlag } from "@/lib/countries";
-import { AttestationCard, HideDatesField } from "@/components/RatingFormParts";
+import { AttestationCard, HideDatesField, RatingsBlock } from "@/components/RatingFormParts";
 import {
-  ManagerIdentityFields, WorkTimelineFields, type ManagerField,
+  ManagerIdentityFields, LockedSubjectName, WorkTimelineFields, type ManagerField,
 } from "@/components/ManagerFormFields";
-import { LocationValue, EMPTY_LOCATION, formatLocation, declaredPayload, orUserGeo, hasDeclaredLocation, visibleManagerLocation } from "@/lib/location";
+import { LocationValue, EMPTY_LOCATION, formatLocation, countryLabel, declaredPayload, orUserGeo, hasDeclaredLocation, visibleManagerLocation } from "@/lib/location";
 import { fetchGeo } from "@/lib/geo";
 import { formatReviewPeriod } from "@/lib/reviewPeriod";
 import { useFormDraft, clearFormDraft } from "@/hooks/useFormDraft";
@@ -56,6 +65,12 @@ import { MonthYear } from "@/components/MonthYear";
 import { RoleAutocomplete } from "@/components/RoleAutocomplete";
 import { DeleteRatingControl } from "@/components/DeleteRatingControl";
 import { RequiredMark } from "@/components/FormFields";
+import { PositionFields } from "@/components/PositionFields";
+import { TileCard, TileCompanyHeader, TilePositionLines, TileSubjectCard, tileDivider, tileFrame, tileRow }
+  from "@/components/TileShell";
+import { emptyDraft, periodLabel, positionProblem, type PositionDraft }
+  from "@/lib/careerEditor";
+import { type AddRoleTarget, type RoleChoiceScope } from "@/components/ReviewRoleChoice";
 import { roleKey, sameCompany, sameRole, compareCareerStages, isOngoingRole }
   from "@/lib/careerRoles";
  
@@ -188,6 +203,22 @@ function RuleList({ rules }: { rules: Rule[] }) {
 
 /** What a withheld score looks like: a plausible number, always blurred, never the real one. */
 const WITHHELD_SCORES = [4.2, 3.8, 4.5, 3.6, 4.0, 4.4, 3.9, 4.1, 3.7, 4.3];
+
+/*
+  A SECTION HEADING IN THE RATE MENU, AND IT HAS TO LOOK LIKE ONE.
+
+  "Your Reviews - select to edit" and "Rate Annika in another role - select one" sat in the same
+  white column as the rows, at the same left edge, with the rows carrying the only rules on the
+  menu - so each heading read as the first item of its group and invited a press that does
+  nothing. Reported as exactly that.
+
+  So a heading is a BAND: tinted, closed off above by a full-width rule, and set smaller than the
+  rows it introduces. Nothing about it reads as a target. `select-none` because a heading that
+  highlights on a drag still feels like something you are interacting with.
+*/
+const MENU_SECTION_HEADING =
+  "select-none border-t border-border bg-muted/50 px-4 py-1.5 text-[10px] font-semibold "
+  + "uppercase tracking-wider text-muted-foreground first:border-t-0";
 
 export default function BossProfile() {
   const { id, industrySlug: industryParam, companySlug, managerSlug } = useParams<{
@@ -791,7 +822,15 @@ export default function BossProfile() {
     manager and the period afterwards, so the identical contribution had two different shapes
     depending on which page you started from.
   */
-  const [reviewStep, setReviewStep] = useState<null | "details" | "dates" | "ratings">(null);
+  /*
+    TWO STEPS: the context, then the ratings.
+
+    There were three. The middle one asked the reader's own period and nothing else, on a screen
+    that named neither the manager nor the role - so the period now sits on the role card that
+    holds the chosen answer, where the thing it is about is on screen beside it. A saved draft can
+    still carry "dates"; restoring it maps to "details", which is where those questions went.
+  */
+  const [reviewStep, setReviewStep] = useState<null | "details" | "ratings">(null);
   const [careerEditorOpen, setCareerEditorOpen] = useState(false);
   /*
     The career editor's own resume, held so that signing in finishes ITS submission.
@@ -872,9 +911,66 @@ export default function BossProfile() {
   const [timelineFadeIn, setTimelineFadeIn] = useState(false);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState("");
   const [pendingEmailVerified, setPendingEmailVerified] = useState(false);
-  const [crossUserWarningDismissed, setCrossUserWarningDismissed] = useState(false);
-  const [editCrossUserWarningDismissed, setEditCrossUserWarningDismissed] = useState(false);
+  /**
+   * Bumped whenever the step is about to judge the chosen role, to unfold it first.
+   *
+   * <p>A counter rather than a flag: see {@code revealChosen} on ReviewRoleChoice. It is the press
+   * that reveals, not the complaint, so that Done editing keeps working while one stands.
+   */
+  const [revealRole, setRevealRole] = useState(0);
+  /*
+    THE ROLE BEING ADDED, HELD AS A THING THAT EXISTS UNTIL IT IS REMOVED.
+
+    Two separate failures came from not having this.
+
+    reviewManagerTitle and reviewManagerCompany are the SUBMISSION's, and choosing a recorded role
+    overwrites them with that record's title and employer - it has to, because that is how the
+    rating is attributed. One pair serving both jobs is why filling in a new role, picking a
+    recorded one and coming back left the title gone.
+
+    And the row itself was derived from the selection, so clicking any other answer dissolved it:
+    the tile went back to offering "add a role at another employer" and everything typed was off
+    the screen with no way back to it. A recorded role does not vanish when you look at another
+    one, and neither should this. The selection decides only which row is CHOSEN.
+
+    `at` is where it sits: an employer we hold, or null for the tile with no employer. The
+    company's identity travels with it so a folded tile draws the real logo instead of guessing
+    one from a name. Nothing published is involved: this role has never been anywhere but this
+    form.
+  */
+  interface HeldProposal {
+    at: string | null;
+    title: string;
+    company: string;
+    companyId?: number;
+    companyDomain: string | null;
+    companyLogoUrl: string | null;
+    companyBrandfetchIconUrl: string | null;
+    /** Its own, so two roles being added do not share one answer. */
+    location: LocationValue;
+    status: PositionDraft["status"];
+  }
+  /*
+    ONE PER ADD PATH, keyed by proposalKeyOf. Filling in a role at a new employer and then opening
+    "add a different role" at one we hold must not discard the first: each stays on its own row,
+    and only one of them is ever the chosen answer, exactly as only one recorded row is.
+  */
+  const [heldProposals, setHeldProposals] = useState<Record<string, HeldProposal>>({});
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
+  /*
+    ONE SCROLLBAR AT A TIME.
+
+    The full-screen forms below cover the page instead of replacing it, so the profile behind
+    them kept scrolling and a second bar sat beside the form's own. All of them, because they are
+    one shape with one defect - not only the one it was noticed on.
+
+    THE CAREER EDITOR IS ONE OF THEM. It was left out when this was written, being a component
+    rather than a block in this file, and it is the tallest of the four: it came back with the
+    same two bars, and the wheel moved whichever one the pointer happened to be over.
+  */
+  useBodyScrollLock(
+    reviewStep !== null || editReviewStep !== null || isReportModalOpen || careerEditorOpen,
+  );
   const [reportReason, setReportReason] = useState("");
   const [reportComment, setReportComment] = useState("");
   const [isSubmittingReport, setIsSubmittingReport] = useState(false);
@@ -972,12 +1068,317 @@ export default function BossProfile() {
   const [editManagerStatus, setEditManagerStatus] = useState<"active" | "retired">("active");
   const [reviewManagerCompany, setReviewManagerCompany] = useState("");
   const [reviewManagerTitle, setReviewManagerTitle] = useState("");
+  /*
+    WHICH JOB THIS OPINION IS ABOUT, as records rather than as remembered strings.
+
+    The step already had a role selector, but it was a <select> that rendered only when
+    manager.careerHistory held MORE THAN ONE entry, so on the common profile - one job, or a
+    search-created manager with none - there was no way to say which job and no way to say the job
+    was missing. It also read careerHistory off the profile payload, which carries no employment
+    id, so a choice made there could never become anything the server could resolve.
+
+    These come from GET /api/managers/:id/employments, which carries roleId, state and source, so
+    the selection is a reference to a record. selectedRoleId is kept even though submission still
+    goes down the legacy path: the role-aware submission flow is gated until Phase 4D is finished,
+    and this is the piece that is ready for it rather than a second way of asking the question.
+  */
+  const [roleEmployments, setRoleEmployments] = useState<Employment[]>([]);
+  const [roleSelection, setRoleSelection] = useState<IdentitySelection | null>(null);
+  /*
+    HOW MUCH OF THE PICKER THIS OPEN FORM STILL HAS TO SHOW. See RoleChoiceScope.
+
+    The menu on the profile lists the roles and opens the form on the one that was pressed, so the
+    form no longer asks which role except where nothing has answered that yet. Set by whichever
+    thing opened the form, and cleared when it closes by the effect below - one place, because
+    there are seven ways out of that form and six of them would have been missed.
+  */
+  const [reviewScope, setReviewScope] = useState<RoleChoiceScope>({ kind: "all" });
+  useEffect(() => { if (!reviewStep) setReviewScope({ kind: "all" }); }, [reviewStep]);
+  /** The one the selection is pointing at, or null while a record or nothing is chosen. */
+  const chosenProposalKey =
+    roleSelection?.kind === "proposeEmployment" && !roleSelection.forShownRole
+      ? proposalKeyOf(roleSelection.employerKey ?? null)
+      : null;
+  const heldProposal = chosenProposalKey ? heldProposals[chosenProposalKey] ?? null : null;
+  const [roleEmploymentsLoading, setRoleEmploymentsLoading] = useState(false);
+  const [roleEmploymentsError, setRoleEmploymentsError] = useState<string | null>(null);
+  /** Null until they pick a recorded job. The legacy POST ignores it; rate-with-role will not. */
+  const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
+  /*
+    THIS FORM ASKS ONE PERIOD, AND IT IS THE REVIEWER'S.
+
+    The role tile briefly asked a second one - when the manager held the role - beside the work
+    timeline step, which asks when the reviewer worked with them. Two date questions, neither
+    naming whose dates they were, on one contribution: the richer context sat on the optional one
+    while the required one that drives the review sat on a bare screen.
+
+    So the role's own period is no longer asked here. It is the career editor's question, where the
+    employment is the subject, and `showDates={false}` below is what says so. The rating's period
+    is the work timeline step's, which is the one that has always been stored.
+  */
+
+  /**
+   * What this person's jobs are, read when the review form opens.
+   *
+   * Read-only and creates nothing, so it is safe to fire on open. A 404 means the server's flag is
+   * off, which is not an error: the form falls back to the typed fields, which is what it did
+   * before this existed. Section 44 - the form never becomes a wall, whatever this returns.
+   */
+  useEffect(() => {
+    /*
+      READ WITH THE PROFILE, not when the form opens.
+
+      The rate button itself depends on this list: it opens the menu of roles when there are roles
+      to list and the form itself when there are none, and it cannot decide that from a list it
+      has not read yet. Fetching on the press meant the first press on a cold page always got the
+      form, which is the behaviour the menu replaces.
+
+      One small read, and only where the role-aware flow is switched on at all - so production,
+      where the flag is off, makes no request it did not make before.
+    */
+    if (!roleAwareSubmissionEnabled()) return;
+    const id = manager?.id == null ? null : Number(manager.id);
+    if (!id || Number.isNaN(id)) return;
+    let cancelled = false;
+    setRoleEmploymentsLoading(true);
+    setRoleEmploymentsError(null);
+    fetchManagerEmployments(id)
+      .then((list) => {
+        if (!cancelled) setRoleEmployments(list);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setRoleEmployments([]);
+        // Disabled is not a failure, so it leaves no error on screen: the typed fields below are
+        // the whole form in that case and an apology would be about nothing.
+        if (!(err instanceof RoleAwareDisabledError)) {
+          setRoleEmploymentsError(err instanceof Error ? err.message : "failed");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setRoleEmploymentsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [manager?.id]);
+
+  /**
+   * Adopt a chosen job into the fields the review still submits.
+   *
+   * The <select> this replaces did exactly this, and it is kept rather than reinvented: the rating
+   * carries manager_company and manager_title per review, so filling them from the record is what
+   * makes the snapshot match an employment we actually hold instead of a reader's spelling of it.
+   */
+  /*
+    THEY PICKED A ROLE WE ALREADY HOLD.
+
+    Then the title, the employer and the location are all on that record, so this step stops asking
+    for them and the form advances. The fields return only on the add path, where there is no
+    record to read them from.
+  */
+  const roleChosen = roleAwareSubmissionEnabled() && roleSelection?.kind === "existing";
+
+
+
+  const adoptRoleSelection = (next: IdentitySelection | null) => {
+    setRoleSelection(next);
+    setReviewTitleError(null);
+    setConflictAfterAuth(false);
+
+    if (!next || next.kind !== "existing") {
+      // "A job that isn't listed" keeps whatever they have typed and hands over to the fields
+      // below. Clearing them here would delete an answer somebody had already given.
+      setSelectedRoleId(null);
+      /*
+        COMING BACK TO A PROPOSAL PUTS WHAT WAS TYPED BACK ON SCREEN.
+
+        Three sources, in order of authority:
+
+        THE TILE'S OWN EMPLOYER wins where there is one. Proposing a role from inside IBM's tile
+        settles the company, so the fields do not ask and the submission cannot carry whichever
+        employer was last in the box while the heading above the fields said IBM.
+
+        A ROLE THE SCREEN SHOWED brings its own title, because the fields do not ask for it
+        (showTitle, in renderRoleFields) - so it cannot come from a box nobody is shown, or the
+        step refuses for an empty title with no field on screen to fill in. Not a prefill: it is
+        the job they picked, exactly as choosing a recorded role adopts its title. A record with
+        no title falls through, and the field is asked for.
+
+        OTHERWISE what was typed, from the state that holds it. This replaced a rule that cleared
+        the box whenever it still matched a prefill: the form no longer opens with the manager's
+        title in it, and the typed answer is now held somewhere a chosen record cannot overwrite,
+        so there is nothing to clear and nothing to lose.
+      */
+      if (next && next.kind === "proposeEmployment") {
+        if (next.forShownRole) {
+          setReviewManagerTitle(next.forShownRole.title?.trim() || "");
+          setReviewManagerCompany(next.company ?? "");
+        } else {
+          const at = next.employerKey ?? null;
+          const key = proposalKeyOf(at);
+          /* Coming back to one already being added finds it exactly as it was left. */
+          const held: HeldProposal = heldProposals[key] ?? {
+            at,
+            title: "",
+            // The tile's own employer settles the company where there is one; the tile with no
+            // employer asks for it.
+            company: next.company ?? "",
+            companyId: next.companyId ?? undefined,
+            companyDomain: null,
+            companyLogoUrl: null,
+            companyBrandfetchIconUrl: null,
+            location: EMPTY_LOCATION,
+            status: "ongoing",
+          };
+          setHeldProposals(all => ({ ...all, [key]: held }));
+          /*
+            The submission's states follow whichever role is chosen, the same way they follow a
+            chosen record. What each role holds is its own and is not written over.
+          */
+          setReviewManagerTitle(held.title);
+          setReviewManagerCompany(held.company);
+          setReviewLocation(held.location);
+          setReviewManagerStatus(held.status === "ended" ? "retired" : "active");
+        }
+      }
+      return;
+    }
+
+    const e = next.employment;
+    setSelectedRoleId(e.roleId);
+    if (e.title) setReviewManagerTitle(e.title);
+    if (e.company) setReviewManagerCompany(e.company);
+    setReviewOpenField(null);
+
+    /*
+      THE PERIOD IS NOT TOUCHED HERE, IN EITHER DIRECTION.
+
+      Choosing a role used to COPY the employment's period into "when did you work with them", and
+      tick Current whenever the role had no end date - two answers nobody gave, on the only
+      question the step asks. Worse on this path than anywhere: the card beside it shows those same
+      dates as the ROLE'S, so the form both stated the fact and quietly answered with it.
+
+      Clearing it instead was the opposite mistake and just as bad: somebody who had given their
+      dates, then changed which role they meant, found them wiped. The period is the reader's own
+      answer to one question the form asks once. Which role it is about may change; the answer
+      does not, and nothing here is entitled to rewrite it.
+    */
+  };
+
+  /*
+    THE ROLES THEY HAVE NOT RATED, OFFERED BY NAME.
+
+    The dropdown used to end in "+ Add Another Role", which named neither what a role was nor
+    which ones were left - so the one path to rating a second job read as a vague afterthought
+    beside a list of jobs already rated. It offers the jobs themselves now, as rows like the ones
+    above them, under a heading that says what pressing one does.
+
+    ONLY RECORDED ROLES. A row here goes straight into the form with that employment chosen, which
+    needs an id to choose; a job we hold no record of is still reachable through the form's own
+    picker, which is where adding one belongs. "A role that isn't listed" is the way in to that.
+
+    MATCHED ON TITLE AND EMPLOYER, because a rating carries the title and company it was filed
+    under rather than a role id. A miss shows a role somebody has already rated, and pressing it
+    meets the duplicate check in the form; it never hides one they have not.
+  */
+  const normRole = (v?: string | null) => (v ?? "").trim().toLowerCase();
+  const ratedRoleKeys = useMemo(
+    () => new Set((cachedUserReviews ?? []).map((r: any) =>
+      `${normRole(r?.managerTitle)}|${normRole(r?.managerCompany)}`)),
+    [cachedUserReviews],
+  );
+  /*
+    THE SAME FACT, USED TWO WAYS.
+
+    The menu leaves a rated role out - it is offering jobs to rate, and that one is done. The
+    form's picker shows it and marks it, because it also has to agree with the career trajectory
+    further up the page and answer "why can't I pick that one". One derivation for both, so the
+    two surfaces can never disagree about which roles are spoken for.
+  */
+  const ratedRoleIds = useMemo(
+    () => new Set(
+      roleEmployments
+        .filter(e => e.roleId != null
+          && ratedRoleKeys.has(`${normRole(e.title)}|${normRole(e.company)}`))
+        .map(e => e.roleId as number),
+    ),
+    [roleEmployments, ratedRoleKeys],
+  );
+  const unratedRoles = useMemo(
+    () => roleEmployments.filter(e =>
+      e.selectable && e.roleId != null && !ratedRoleIds.has(e.roleId)),
+    [roleEmployments, ratedRoleIds],
+  );
+
+  /*
+    WHETHER THE RATE BUTTON HAS A LIST TO OFFER.
+
+    It decides what the button does: a menu of roles when there are roles to name, the form itself
+    when there are none and the form's own picker is the whole question. Reads the same list the
+    menu renders, which is fetched with the profile for exactly this reason.
+  */
+  const roleMenuOffersRoles = roleAwareSubmissionEnabled() && unratedRoles.length > 0;
+
+  /** Opens the review form on a role already chosen, from the dropdown rather than in the form. */
+  const startReviewInRole = (e: Employment) => {
+    setShowReviewDropdown(false);
+    setPendingDeleteReviewId(null);
+    /* They picked a role out of the menu, so the form states it instead of asking again. */
+    setReviewScope({ kind: "role", roleId: e.roleId as number });
+    setReviewManagerCompany(e.company || manager?.company || "");
+    setReviewManagerTitle(e.title || manager?.title || "");
+    adoptRoleSelection({
+      kind: "existing",
+      managerId: Number(manager.id),
+      managerName: manager.name,
+      roleId: e.roleId as number,
+      employment: e,
+    });
+    setReviewStep("details");
+  };
+
+  /** The form, with nothing chosen: the way in for a job we hold no record of. */
+  const startReviewUnlisted = () => {
+    setShowReviewDropdown(false);
+    setPendingDeleteReviewId(null);
+    /*
+      NOTHING CHOSEN, which this said it did and did not do.
+
+      The selection outlives the form: it is the page's state, not the step's. So somebody who had
+      picked a role out of this menu, closed the form and come back to press "a role that isn't
+      listed" met the picker with that job still chosen AND open - the one row they had just said
+      was not the one they wanted.
+
+      Cleared through adoptRoleSelection rather than setRoleSelection, because the errors that
+      belong to a selection have to go with it. It deliberately does NOT touch the typed title,
+      company or period: those are the reader's own answers, and this path is where the fields are
+      how they answer. See the comment inside it.
+    */
+    adoptRoleSelection(null);
+    /*
+      THE WHOLE PICKER, not an add-only screen.
+
+      Somebody looking for a role that is not in the menu still has to see what IS held to be sure
+      of that - and the one they want may be a job they have already rated, which the menu leaves
+      out by design and the picker marks instead.
+    */
+    setReviewScope({ kind: "all" });
+    setReviewManagerCompany(manager.company);
+    setReviewManagerTitle(manager.title);
+    setReviewStep("details");
+  };
   const [editManagerCompany, setEditManagerCompany] = useState("");
 
-  // The two forms that can change a manager's company. Each owns its identity, its clearing rule
-  // and its payload through the shared selection, so an edit that corrects a company name can no
-  // longer mint the very duplicate the correction was meant to fix.
-  const editCompany = useCompanySelection();
+  /*
+    The forms that can change a manager's company. Each owns its identity, its clearing rule and
+    its payload through the shared selection, so an edit that corrects a company name can no longer
+    mint the very duplicate the correction was meant to fix.
+
+    The rating editor is no longer one of them: a rating is OF a role at a company, and moving it
+    to another company is a career correction rather than an edit to an opinion. Its selection
+    hook went with the field.
+  */
   const adminEditCompany = useCompanySelection();
   // The career-entry editor needs its own selection state: it edits a different row from the
   // manager panel above, and sharing one would carry a half-typed company between them.
@@ -1012,7 +1413,8 @@ export default function BossProfile() {
       // Nothing to reopen unless an edit was genuinely in progress.
       if (!saved.editingReviewId || !saved.editReviewStep) return;
       setEditingReviewId(saved.editingReviewId);
-      setEditReviewStep(saved.editReviewStep);
+      /* The period moved onto the first step, so a draft saved on the old one opens there. */
+      setEditReviewStep(saved.editReviewStep === "dates" ? "details" : saved.editReviewStep);
       if (saved.editReviewData)       setEditReviewData(saved.editReviewData);
       if (saved.editLocation)         setEditLocation(saved.editLocation);
       if (saved.editWorkedFrom)       setEditWorkedFrom(saved.editWorkedFrom);
@@ -1084,7 +1486,20 @@ export default function BossProfile() {
     return y * 100 + m;
   };
 
-  // Hard block: same user already has a review whose work period overlaps with the new one
+  /*
+    A CAUTION, NOT A REFUSAL: this reader already has a review covering part of this period.
+
+    It blocked the form until 2026-11-30, on the rule "each review must cover a distinct time
+    range". That rule is not the product's, and the server has never held it. What the server
+    refuses is a second review of the SAME ROLE - one title and company per person per manager -
+    which `isDuplicateTitle` mirrors here and which stays a hard block on both sides.
+
+    Overlapping periods are ordinary. Somebody can work with one manager in two roles at once, at
+    two employers at once, as a contractor, or across a transition - the company-mismatch notice
+    below has said exactly that in its own copy the whole time. And the role menu on the profile
+    now offers "rate them in another role" directly, so the commonest way to meet this refusal was
+    to accept that offer and be told no.
+  */
   const isManagerRoleOverlap = (() => {
     if (!reviewStep) return false;
     const fromFilled = reviewWorkedFrom.month !== "" && reviewWorkedFrom.year !== "";
@@ -1121,7 +1536,7 @@ export default function BossProfile() {
     });
   })();
 
-  // Hard block: same user already has a review whose work period overlaps with the edited one
+  /* The same caution on the edit form. See isManagerRoleOverlap: it does not refuse either. */
   const isEditManagerRoleOverlap = (() => {
     if (!editReviewStep) return false;
     const fromFilled = editWorkedFrom.month !== "" && editWorkedFrom.year !== "";
@@ -1176,6 +1591,489 @@ export default function BossProfile() {
       r.managerTitle?.trim().toLowerCase() === reviewManagerTitle.trim().toLowerCase() &&
       r.managerCompany?.trim().toLowerCase() === reviewManagerCompany.trim().toLowerCase()
     );
+
+  /*
+    THE IDENTITY FIELDS, BUILT ONCE AND PLACED BY WHOEVER NEEDS THEM.
+
+    With the role picker on, they belong INSIDE its "add a different role" tile, because
+    that is the only answer that leaves them unanswered: a recorded role states its own
+    title, employer and location. With the picker off they stay exactly where they were.
+    One definition either way - two copies would drift, and this block carries the
+    duplicate-title error and the company suggestion wiring.
+  */
+  /*
+    GUARDED ON THE MANAGER, because this is now evaluated on EVERY render.
+
+    It used to sit inside the review step's JSX, which renders only once the profile has loaded.
+    Lifting it to the component body made it run while the query was still in flight, and
+    manager.name threw on the first paint - a white screen on the profile, not just a broken form.
+  */
+  const identityFields = !manager ? null : (
+                  <ManagerIdentityFields
+                    showName={false}
+                    value={{
+                      firstName: manager.name,
+                      lastName:  "",
+                      title:     reviewManagerTitle || manager.title,
+                      company:   reviewManagerCompany || manager.company,
+                      status:    reviewManagerStatus,
+                      location:  reviewLocation,
+                    }}
+                    onChange={next => {
+                      if (next.title !== undefined) { setReviewManagerTitle(next.title); setReviewTitleError(null); setConflictAfterAuth(false); }
+                      if (next.company !== undefined) { setReviewManagerCompany(next.company); setReviewTitleError(null); setConflictAfterAuth(false); }
+                      /*
+                        Answering the question clears the complaint about not answering it.
+
+                        Every other field on this step cleared its own error on change; the
+                        location did not, so "Where did this manager work? Add a location."
+                        stayed on screen after a location had been chosen - and the only way to
+                        get rid of it was to press Next and have it re-evaluated.
+                      */
+                      if (next.location !== undefined) {
+                        setReviewLocation(next.location);
+                        setReviewLocationError(null);
+                      }
+                      if (next.status !== undefined) setReviewManagerStatus(next.status);
+                    }}
+                    locationError={reviewLocationError ?? undefined}
+                    lockName
+                    open={reviewOpenField}
+                    onOpen={setReviewOpenField}
+                    onClose={() => setReviewOpenField(null)}
+                    companyId={manager.companyId ?? undefined}
+                    companyName={reviewManagerCompany || manager.company}
+                    companyLogoUrl={manager.companyLogoUrl ?? undefined}
+                    idPrefix="review"
+                    titleError={(isDuplicateTitle || reviewTitleError) ? (
+                      <p className="mt-1.5 text-xs text-red-600">
+                        {reviewTitleError || "You've already reviewed this role at this company."}
+                      </p>
+                    ) : undefined}
+                  />
+  );
+  /*
+    THE PROPOSED POSITION, AS ONE OBJECT.
+
+    The tile's fields, the summary on its folded row and the step's refusal to advance are three
+    views of the same answer, so they are built from one draft. Two of them computed separately is
+    how a form ends up refusing for a reason it is not showing.
+  */
+  /*
+    The same two answers this form has always offered, in the words that describe what the field
+    actually stores. It was "Currently Active" and "Retired / No longer in this role", which made
+    somebody who simply changed jobs read as having ended their career.
+  */
+  const proposalStatus = reviewManagerStatus === "retired" ? "ended" : "ongoing";
+  /**
+   * One added role as a draft. The CHOSEN one reads the live answers, because the fields it is
+   * open in write those; the others read what they are holding.
+   */
+  const draftOf = (h: HeldProposal, chosen: boolean): PositionDraft => ({
+    ...emptyDraft(),
+    key: `review-proposal-${h.at ?? "new"}`,
+    title: chosen ? reviewManagerTitle : h.title,
+    company: chosen ? reviewManagerCompany : h.company,
+    companyId: h.companyId,
+    companyDomain: h.companyDomain,
+    companyLogoUrl: h.companyLogoUrl,
+    companyBrandfetchIconUrl: h.companyBrandfetchIconUrl,
+    location: chosen ? reviewLocation : h.location,
+    status: chosen ? proposalStatus : h.status,
+  });
+  const heldDraft: PositionDraft | null = heldProposal ? draftOf(heldProposal, true) : null;
+  /*
+    A ROLE THE SCREEN SHOWS BUT HOLDS NO RECORD OF IS A PROPOSAL TOO, AND A DIFFERENT ONE.
+
+    Its title comes from the record rather than from a box, and it belongs to its own row rather
+    than to the add row - so it is never a heldProposal, and it is built from the selection that
+    carries it.
+  */
+  const shownRoleDraft: PositionDraft | null =
+    roleSelection?.kind === "proposeEmployment" && roleSelection.forShownRole
+      ? {
+          ...emptyDraft(),
+          key: "review-shown",
+          title: reviewManagerTitle,
+          company: roleSelection.company ?? reviewManagerCompany,
+          companyId: roleSelection.companyId ?? undefined,
+          location: reviewLocation,
+          status: proposalStatus,
+        }
+      : null;
+  /** Whichever of the two the step is asking about now, or null while a record is chosen. */
+  const reviewProposalDraft: PositionDraft | null =
+    shownRoleDraft ?? (roleSelection?.kind === "proposeEmployment" ? heldDraft : null);
+  /*
+    WHY THE STEP WILL NOT ADVANCE, from the same validator the career editor submits through.
+
+    The step checked only the location, so a proposed role with no TITLE walked straight past Next
+    and arrived at the ratings as an untitled job. Not a new rule: positionProblem is what the
+    career editor has always required of a position before it may be submitted.
+  */
+  const reviewProposalProblem = reviewProposalDraft
+    ? positionProblem(reviewProposalDraft, undefined)
+    : null;
+  /**
+   * The added role, in the same facts and the same words the recorded rows use.
+   *
+   * <p>Once the questions are folded away this IS a row in the list, so "No location set" is the
+   * recorded rows' own fallback rather than a second vocabulary for the same absence.
+   *
+   * <p>THE PERIOD IS THE READER'S, and it says so. This form does not ask for the role's own
+   * dates, so there are none to report - but it does ask when the reader worked with this manager,
+   * that answer is given inside this row, and folding the row away was hiding it. A recorded row's
+   * date line means the ROLE's dates, so this one names whose it is rather than printing a bare
+   * period that means something different one row above.
+   */
+  const summaryOf = (d: PositionDraft) => ({
+    title: d.title.trim() || "No title yet",
+    period: (() => {
+      const from = toYearMonth(reviewWorkedFrom.month, reviewWorkedFrom.year);
+      if (!from) return undefined;
+      const span = periodLabel(
+        from,
+        reviewCurrentlyWorking ? null : toYearMonth(reviewWorkedUntil.month, reviewWorkedUntil.year),
+        reviewCurrentlyWorking,
+      );
+      const firstName = manager?.name?.split(" ")[0] || "this manager";
+      return span ? `Worked with ${firstName}: ${span}` : undefined;
+    })(),
+    country: countryLabel(d.location.country)
+      || (hasDeclaredLocation(d.location) ? formatLocation(d.location) : "")
+      || "No location set",
+    company: d.company.trim(),
+    /* The picked company's own marks, so the folded tile draws its logo rather than guessing one. */
+    companyDomain: d.companyDomain ?? null,
+    companyLogoUrl: d.companyLogoUrl ?? null,
+    companyBrandfetchIconUrl: d.companyBrandfetchIconUrl ?? null,
+  });
+  /** Every added role, for the rows that hold them. */
+  const reviewProposalSummaries = Object.fromEntries(
+    Object.entries(heldProposals).map(([k, h]) => [k, summaryOf(draftOf(h, k === chosenProposalKey))])
+  );
+
+  /**
+   * TAKES THE ADDED ROLE BACK OUT, and with it everything that was typed into it.
+   *
+   * <p>Leaving the answers behind would open the next proposal pre-filled with the one just
+   * discarded, which is the prefill problem the add paths exist without. Nothing published is
+   * touched: this role has never been anywhere but this form.
+   */
+  const removeProposedRole = (employerKey: string | null) => {
+    const key = proposalKeyOf(employerKey);
+    setHeldProposals(all => {
+      const next = { ...all };
+      delete next[key];
+      return next;
+    });
+    /* Only the one being removed loses the selection and the boxes it was filling. */
+    if (chosenProposalKey === key) {
+      setRoleSelection(null);
+      setSelectedRoleId(null);
+      setReviewManagerTitle("");
+      setReviewManagerCompany("");
+      setReviewLocation(EMPTY_LOCATION);
+      setReviewLocationError(null);
+      setReviewTitleError(null);
+      setConflictAfterAuth(false);
+    }
+  };
+
+  /**
+   * WHEN THE READER WORKED WITH THIS MANAGER, and whether that period is published.
+   *
+   * <p>This was a step of its own. It is now asked on the role card that holds the chosen answer,
+   * because the period is a fact about that role: the card says which job, this says when. As two
+   * screens it was one question each, and the second carried no name, no employer and no job
+   * title - which is what made a form that asks for one period feel like it asked for two.
+   *
+   * <p>The hide-dates control and the cross-user company warning travel with it. One decides
+   * whether this period is published, the other compares it against where other people place this
+   * manager during it, so neither means anything away from the dates themselves.
+   *
+   * <p>`compact` is the only difference between the two places this is rendered: on a card, and
+   * below the typed fields on the path where the role picker is off and there are no cards.
+   */
+  const renderReviewTimeline = (compact: boolean) => (
+    <div className={compact ? "space-y-4" : "space-y-8"}>
+      {/* The same control the add form uses, so the same mistake reads the same way
+          on either page rather than in two hand-written wordings. */}
+      <WorkTimelineFields
+        compact={compact}
+        /*
+          WHOSE DATES, IN THE QUESTION ITSELF.
+
+          It read "Work timeline", which names neither the person nor the fact that these are the
+          READER'S dates. Beside a card naming the role, an unlabelled "Work timeline" is exactly
+          the ambiguity that made two periods on one form indistinguishable.
+        */
+        heading={`When did you work with ${manager?.name?.split(" ")[0] || "this manager"}?`}
+        subheading="Help us understand when this working relationship occurred."
+        from={reviewWorkedFrom}
+        until={reviewWorkedUntil}
+        current={reviewCurrentlyWorking}
+        onFromChange={setReviewWorkedFrom}
+        onUntilChange={setReviewWorkedUntil}
+        onCurrentChange={setReviewCurrentlyWorking}
+        problem={reviewDateError ? <p className="text-xs text-red-600">{reviewDateError}</p> : undefined}
+      />
+      {/*
+        OUTSIDE the field's own `problem`, deliberately.
+
+        That slot is wrapped in role="alert" and SUPPRESSES the field's own message - so routing a
+        caution through it both announced it as a fault and hid "Add a 'To' date or check
+        'Current'" behind it, which is the one message somebody mid-answer actually needs.
+      */}
+      {isManagerRoleOverlap && (
+        <div className="rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
+          <p className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">This overlaps one of your reviews</p>
+          <p className="text-sm text-amber-700 dark:text-amber-400">You already have a review that overlaps this period. That is fine if this is a different role: people work with the same manager in two roles, at two employers, or across a move.</p>
+        </div>
+      )}
+      {/*
+        Asked where the dates are given. On a small team the period identifies the
+        author to the manager, and only the author can judge whether that is safe.
+      */}
+      <HideDatesField hidden={reviewDatesHidden} onChange={setReviewDatesHidden} />
+
+      {/*
+        A NOTICE, NOT A GATE.
+
+        It used to end in "Do you want to continue?" and carry Yes/Go back, and the step refused
+        to advance until one was pressed - so a soft, probabilistic observation about OTHER
+        people's reviews was standing between somebody and their own. The evidence is worth
+        showing and is not worth blocking on: dual roles, contracting and transitions all produce
+        it legitimately, and the person writing the review knows which it was.
+
+        So it says what we noticed and stops there. Nothing to dismiss, nothing to press.
+      */}
+      {crossUserCompanyConflict && (
+        <div className="rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
+          <p className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">Possible company mismatch</p>
+          <p className="text-sm text-amber-700 dark:text-amber-400">Other reviews place this manager at a different company during this period. You may still be right. Dual roles, contracting, and transitions happen.</p>
+        </div>
+      )}
+    </div>
+  );
+
+  /**
+   * THE POSITION FIELDS, INSIDE WHICHEVER TILE ASKED FOR THEM.
+   *
+   * The career editor's block, not a second one that asks the same things differently: writing a
+   * review and correcting a career history are the same work on the same record. `showCompany` is
+   * the only difference between the two paths, and it is false where the tile already names the
+   * employer.
+   *
+   * The draft is a VIEW over the states this form already submits - title, company, location,
+   * status - so nothing about submission changes and nothing here is held and discarded. The
+   * role's own dates are not asked: see THIS FORM ASKS ONE PERIOD, with the role state above.
+   */
+  const renderRoleFields = (target: AddRoleTarget) => {
+    /*
+      THESE FIELDS ONLY EVER ASK ABOUT A ROLE WE DO NOT HOLD.
+
+      A role we hold states itself instead: ReviewRoleChoice opens it into the record rather than
+      into this block, because the title, the employer, the place and whether it is still held are
+      facts about that role and not questions a rating asks. They were briefly asked here, the
+      title under a lock, and locking a field is still drawing it: a required asterisk on an
+      answer nobody can give reads as a form that will not let you fill it in.
+    */
+    const atKnownEmployer = target.kind === "role";
+    const draft: PositionDraft = reviewProposalDraft ?? {
+      ...emptyDraft(),
+      key: "review-proposal",
+      title: reviewManagerTitle,
+      company: atKnownEmployer ? (target.company ?? "") : reviewManagerCompany,
+      companyId: atKnownEmployer ? (target.companyId ?? undefined) : undefined,
+      location: reviewLocation,
+      status: reviewManagerStatus === "retired" ? "ended" : "ongoing",
+    };
+    return (
+      <PositionFields
+        draft={draft}
+        onChange={next => {
+          /*
+            TYPED ONCE, WRITTEN TWICE, ON PURPOSE.
+
+            The submission's states, and the role being held - which choosing a recorded role does
+            not touch, so coming back to it finds it as it was left. A role the screen already
+            shows has no held row of its own, so only the first write applies there.
+          */
+          const key = !shownRoleDraft ? chosenProposalKey : null;
+          const intoHeld = (patch: Partial<HeldProposal>) => {
+            if (!key) return;
+            setHeldProposals(all => all[key] ? { ...all, [key]: { ...all[key], ...patch } } : all);
+          };
+          if (next.title !== draft.title) {
+            setReviewManagerTitle(next.title);
+            intoHeld({ title: next.title });
+            setReviewTitleError(null);
+            setConflictAfterAuth(false);
+          }
+          // Only on the path that asks: the tile's employer is not overwritten by a field that
+          // is not on screen.
+          if (!atKnownEmployer && next.company !== draft.company) {
+            setReviewManagerCompany(next.company);
+            intoHeld({ company: next.company });
+            setReviewTitleError(null);
+            setConflictAfterAuth(false);
+          }
+          /*
+            THE COMPANY'S IDENTITY TRAVELS WITH ITS NAME.
+
+            CompanyField hands back the picked company's id, domain and marks, and this handler
+            used to drop every one of them: the folded tile then had nothing but a name to draw a
+            logo from, which is exactly the input that makes the renderer guess a domain. Typing
+            over the name clears them in the same object, so this carries whatever the field says.
+          */
+          if (next.companyId !== draft.companyId
+              || next.companyDomain !== draft.companyDomain
+              || next.companyLogoUrl !== draft.companyLogoUrl
+              || next.companyBrandfetchIconUrl !== draft.companyBrandfetchIconUrl) {
+            intoHeld({
+              companyId: next.companyId,
+              companyDomain: next.companyDomain ?? null,
+              companyLogoUrl: next.companyLogoUrl ?? null,
+              companyBrandfetchIconUrl: next.companyBrandfetchIconUrl ?? null,
+            });
+          }
+          if (next.location !== draft.location) {
+            setReviewLocation(next.location);
+            // Answering the question clears the complaint about not answering it.
+            setReviewLocationError(null);
+          }
+          if (next.status !== draft.status) {
+            setReviewManagerStatus(next.status === "ended" ? "retired" : "active");
+          }
+        }}
+        idSuffix={atKnownEmployer ? `review-${target.employerKey}` : "review-employer"}
+        showCompany={!atKnownEmployer}
+        /* Where the employer is the question, it is the FIRST question. See companyFirst. */
+        companyFirst={!atKnownEmployer}
+        /*
+          The row above these fields states the title where this block opened inside a role the
+          screen shows but holds no record of. Asking again would be asking a question the row has
+          answered, and a different answer typed in would contradict the line above it.
+        */
+        showTitle={!(atKnownEmployer && !!target.knownTitle?.trim())}
+        showDates={false}
+      />
+    );
+  };
+
+  /*
+    THE EMPLOYMENT THE REVIEW BEING WRITTEN IS OF, for the tile the ratings step draws.
+
+    Taken from the selection where there is one, because that is the record the contributor
+    actually pointed at. Falling back to the title-and-employer match covers the flag-off path
+    and a role being proposed, where there is no record yet and the period and place are simply
+    unknown.
+  */
+  const reviewRoleEmployment = useMemo(() => {
+    if (roleSelection?.kind === "existing" && roleSelection.employment) {
+      return roleSelection.employment;
+    }
+    const title   = normRole(reviewManagerTitle || manager?.title);
+    const company = normRole(reviewManagerCompany || manager?.company);
+    if (!title) return null;
+    return roleEmployments.find(e =>
+      normRole(e.title) === title && normRole(e.company) === company) ?? null;
+  }, [roleSelection, roleEmployments, reviewManagerTitle, reviewManagerCompany,
+      manager?.title, manager?.company]);
+
+  const reviewRolePeriod = reviewRoleEmployment?.periodKnown && reviewRoleEmployment.startDate
+    ? periodLabel(reviewRoleEmployment.startDate, reviewRoleEmployment.endDate,
+                  !reviewRoleEmployment.endDate)
+    : null;
+
+  /*
+    THE EMPLOYMENT THIS RATING IS OF, so the edit form can STATE it rather than ask for it.
+
+    Matched on title and employer, exactly as `ratedRoleKeys` matches: a rating carries the title
+    and company it was filed under, not a role id, so this is the only join there is. A miss is
+    ordinary - a rating filed before the employment was recorded - and leaves the period and the
+    place unknown, which the lines say rather than hide.
+  */
+  const editRoleEmployment = useMemo(() => {
+    const title   = normRole(editManagerTitle || manager?.title);
+    const company = normRole(editManagerCompany || manager?.company);
+    if (!title) return null;
+    return roleEmployments.find(e =>
+      normRole(e.title) === title && normRole(e.company) === company) ?? null;
+  }, [roleEmployments, editManagerTitle, editManagerCompany, manager?.title, manager?.company]);
+
+  const editRolePeriod = editRoleEmployment?.periodKnown && editRoleEmployment.startDate
+    ? periodLabel(editRoleEmployment.startDate, editRoleEmployment.endDate,
+                  !editRoleEmployment.endDate)
+    : null;
+
+  /*
+    THE RATING BEING EDITED, AS THE PICKER'S OWN ANSWER SHAPE.
+
+    So the edit form can render the SAME component the write form does rather than a lookalike.
+    The two were hand-built separately and drifted exactly as section 46 says they will: one had
+    a radio, a SELECTED badge, a chevron and Done editing with the period inside the row, the
+    other had none of them and the period below the card.
+
+    Null where the flag is off or no employment matches the rating, and the block below falls
+    back to stating the record plainly. A rating filed before its employment was recorded is
+    ordinary and must not lose its edit form over it.
+  */
+  const editRoleChoiceValue =
+    useMemo<Extract<IdentitySelection, { kind: "existing" }> | null>(() => {
+    if (!roleAwareSubmissionEnabled()) return null;
+    if (!editRoleEmployment || editRoleEmployment.roleId == null) return null;
+    if (manager?.id == null) return null;
+    return {
+      kind: "existing",
+      managerId: Number(manager.id),
+      managerName: manager.name ?? "",
+      roleId: editRoleEmployment.roleId,
+      employment: editRoleEmployment,
+    };
+  }, [editRoleEmployment, manager?.id, manager?.name]);
+
+  /**
+   * The editor's own period, for whichever card it is rendered inside.
+   *
+   * <p>A function for the same reason the write form's is: the picker decides WHERE the period
+   * belongs - inside the row that holds the chosen answer - and the form owns the answers.
+   */
+  const renderEditTimeline = () => (
+    <div className="space-y-4">
+      <WorkTimelineFields
+        compact
+        heading={`When did you work with ${manager?.name?.split(" ")[0] || "this manager"}?`}
+        subheading="Help us understand when this working relationship occurred."
+        from={editWorkedFrom}
+        until={editWorkedUntil}
+        current={editCurrentlyWorking}
+        onFromChange={setEditWorkedFrom}
+        onUntilChange={setEditWorkedUntil}
+        onCurrentChange={setEditCurrentlyWorking}
+        problem={editReviewDateError
+          ? <p className="text-xs text-red-600">{editReviewDateError}</p>
+          : undefined}
+      />
+      {/* The same caution, outside `problem` for the same reason the write form's is. */}
+      {isEditManagerRoleOverlap && (
+        <div className="rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
+          <p className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">This overlaps one of your reviews</p>
+          <p className="text-sm text-amber-700 dark:text-amber-400">You already have a review that overlaps this period. That is fine if this is a different role: people work with the same manager in two roles, at two employers, or across a move.</p>
+        </div>
+      )}
+      <HideDatesField hidden={editDatesHidden} onChange={setEditDatesHidden} />
+      {/* The same notice, the same way. See the write form's copy of it. */}
+      {editCrossUserCompanyConflict && (
+        <div className="rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
+          <p className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">Possible company mismatch</p>
+          <p className="text-sm text-amber-700 dark:text-amber-400">Other reviews place this manager at a different company during this period. You may still be right. Dual roles, contracting, and transitions happen.</p>
+        </div>
+      )}
+    </div>
+  );
+
   const isEditDuplicateTitle = editReviewStep !== null &&
     cachedUserReviews.some((r: any) =>
       String(r.id) !== String(editingReviewId) &&
@@ -1196,9 +2094,12 @@ export default function BossProfile() {
       const untilVal = parseInt(reviewWorkedUntil.year) * 100 + parseInt(reviewWorkedUntil.month);
       if (fromVal > untilVal) return false;
     }
-    if (isManagerRoleOverlap) return false;
-    // Soft cross-user conflict must be acknowledged before proceeding
-    if (crossUserCompanyConflict && !crossUserWarningDismissed) return false;
+    /*
+      NEITHER the company mismatch NOR an overlap with another of their own reviews appears here.
+      Both are notices rather than faults: one is about other people's reviews, the other about a
+      period this product allows somebody to have worked twice over. Only a period that is not a
+      period - no start, no end and not ongoing, or ending before it begins - is invalid.
+    */
     return true;
   })();
 
@@ -1214,8 +2115,7 @@ export default function BossProfile() {
       const untilVal = parseInt(editWorkedUntil.year) * 100 + parseInt(editWorkedUntil.month);
       if (fromVal > untilVal) return false;
     }
-    if (isEditManagerRoleOverlap) return false;
-    if (editCrossUserCompanyConflict && !editCrossUserWarningDismissed) return false;
+    /* Neither the company mismatch nor an overlap is a gate. See reviewIsDateValid. */
     return true;
   })();
 
@@ -1260,31 +2160,37 @@ export default function BossProfile() {
       setReviewOpenField(null);
       // Default to most recent career history entry
       setSelectedCareerRoleIdx(0);
-      const ch0 = manager?.careerHistory?.[0];
-      setReviewManagerTitle(ch0?.title ?? manager?.title ?? "");
-      setReviewManagerCompany(ch0?.company ?? manager?.company ?? "");
       setReviewManagerStatus(manager?.status === "retired" ? "retired" : "active");
-      if (ch0?.startDate) {
-        const [y, m] = ch0.startDate.split("-");
-        setReviewWorkedFrom({ year: y ?? "", month: m ?? "" });
-      } else {
-        setReviewWorkedFrom({ month: "", year: "" });
-      }
-      if (ch0?.endDate) {
-        const [y, m] = ch0.endDate.split("-");
-        setReviewWorkedUntil({ year: y ?? "", month: m ?? "" });
-        setReviewCurrentlyWorking(false);
-      } else {
-        setReviewWorkedUntil({ month: "", year: "" });
-        /*
-          Never pre-checked. This used to read `!ch0`, so a manager with no recorded roles opened
-          the form already claiming the reader still works with them - an answer nobody gave, on
-          the one field that decides whether the rating describes the present or the past.
+      /*
+        NOTHING THE READER HAS TO ANSWER OPENS ALREADY ANSWERED.
 
-          A role WITH a start and no end still leaves this off: that is the manager's tenure, not
-          a statement about the reader's.
-        */
-        setReviewCurrentlyWorking(false);
+        The form used to open with the manager's most recent employment copied into it: their
+        title, their employer, and that employment's start and end dates sitting in "when did you
+        work with them". None of it is the reader's answer. People accept whatever a form has
+        already filled in, and an accepted prefill is indistinguishable from a stated one once it
+        is a rating's span - which is the same reason the location prefill was removed above.
+
+        THE PERIOD IS CLEARED ON BOTH PATHS. It is the reader's own, and nothing else can supply
+        it. Never pre-checked either: `Current` once read `!ch0`, so a manager with no recorded
+        roles opened the form already claiming the reader still works with them, on the one field
+        that decides whether the rating describes the present or the past.
+
+        THE TITLE AND THE EMPLOYER are cleared only where the role picker asks for them, which is
+        where they are the reader's own answer about a role we do not hold. Without the picker they
+        are the legacy typed fields, and those DISPLAY the manager's record through a fallback the
+        submission does not share - so blanking the state there would show a filled field and
+        submit an empty one.
+      */
+      setReviewWorkedFrom({ month: "", year: "" });
+      setReviewWorkedUntil({ month: "", year: "" });
+      setReviewCurrentlyWorking(false);
+      if (roleAwareSubmissionEnabled()) {
+        setReviewManagerTitle("");
+        setReviewManagerCompany("");
+      } else {
+        const ch0 = manager?.careerHistory?.[0];
+        setReviewManagerTitle(ch0?.title ?? manager?.title ?? "");
+        setReviewManagerCompany(ch0?.company ?? manager?.company ?? "");
       }
     }
   }, [reviewStep !== null]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1301,11 +2207,9 @@ export default function BossProfile() {
   // Clear date errors when date fields change
   useEffect(() => {
     setReviewDateError(null);
-    setCrossUserWarningDismissed(false);
   }, [reviewWorkedFrom, reviewWorkedUntil, reviewCurrentlyWorking]);
   useEffect(() => {
     setEditReviewDateError(null);
-    setEditCrossUserWarningDismissed(false);
   }, [editWorkedFrom, editWorkedUntil, editCurrentlyWorking]);
 
   // Post-auth auto-submit: wait until cachedUserReviews has loaded, then validate
@@ -1327,11 +2231,11 @@ export default function BossProfile() {
       setReviewStep("ratings");
       return;
     }
-    if (isManagerRoleOverlap) {
-      setConflictAfterAuth(true);
-      setReviewStep("ratings");
-      return;
-    }
+    /*
+      No overlap check here either. The banner it raised says "you can only submit one review per
+      role at a company", which is the duplicate-role rule above and was never this one - so a
+      resumed submission was being stopped and then told the wrong reason.
+    */
     // All checks passed - submit. user is set in auth context, no overrideUser needed.
     handleSubmitReview();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1399,7 +2303,7 @@ export default function BossProfile() {
         */
         if (mayAutoSubmit) setPendingAutoSubmit(user);
       } else if (data.reviewStep) {
-        setReviewStep(data.reviewStep);
+        setReviewStep(data.reviewStep === "dates" ? "details" : data.reviewStep);
       }
     } else if (data.reviewStep) {
       /*
@@ -1410,7 +2314,7 @@ export default function BossProfile() {
         who refreshed mid-review back on the manager profile with no sign their work still
         existed - indistinguishable from having lost it.
       */
-      setReviewStep(data.reviewStep);
+      setReviewStep(data.reviewStep === "dates" ? "details" : data.reviewStep);
     }
   };
 
@@ -1843,8 +2747,9 @@ export default function BossProfile() {
         const lower = msg.toLowerCase();
         if (lower.includes("date") || lower.includes("'from'") || lower.includes("'to'")) {
           setReviewDateError(msg);
-          // Same reason as above: the dates step is where this renders and where it is fixed.
-          setReviewStep("dates");
+          // Same reason as above: the details step is where this renders and where it is fixed,
+          // since the period moved onto the role card.
+          setReviewStep("details");
         } else if (lower.includes("title")) {
           setReviewTitleError(msg);
           setReviewStep("details");
@@ -2637,15 +3542,30 @@ export default function BossProfile() {
                     <button
                       onClick={() => {
                         if (isBanned || atReviewLimit) return;
-                        if (!userHasReviewedState) {
-                          track("rate_button_clicked");
-                          setReviewManagerCompany(manager.company);
-                          setReviewManagerTitle(manager.title);
-                          setReviewStep("details");
-                        } else {
+                        /* The press is the press, whatever it opens. */
+                        if (!userHasReviewedState) track("rate_button_clicked");
+                        /*
+                          THE MENU IS THE PICKER, for a first rating as much as for an edit.
+
+                          Which role is a question with a short list of answers, and a menu is what
+                          this page already uses to ask it. Asking it on the first screen of the
+                          form instead meant everybody met a screen of tiles before they had agreed
+                          to fill anything in, and somebody who had already chosen in the menu met
+                          the same tiles a second time.
+
+                          The form still opens directly when there is nothing to list - no
+                          employments, or every one of them already rated - because a menu with one
+                          row saying "a role that isn't listed" is a click that asks nothing.
+                        */
+                        if (userHasReviewedState || roleMenuOffersRoles) {
                           setShowReviewDropdown(v => !v);
                           setPendingDeleteReviewId(null);
+                          return;
                         }
+                        setReviewScope({ kind: "all" });
+                        setReviewManagerCompany(manager.company);
+                        setReviewManagerTitle(manager.title);
+                        setReviewStep("details");
                       }}
                       disabled={isBanned || atReviewLimit}
                       title={
@@ -2656,12 +3576,12 @@ export default function BossProfile() {
                         isBanned || atReviewLimit
                           ? "bg-muted text-muted-foreground cursor-not-allowed"
                           : "bg-[#2e0562] text-white hover:bg-[#2e0562]/90"
-                      } ${userHasReviewedState && !atReviewLimit ? "rounded-l-lg" : "rounded-lg"}`}
+                      } ${(userHasReviewedState || roleMenuOffersRoles) && !atReviewLimit ? "rounded-l-lg" : "rounded-lg"}`}
                     >
                       {atReviewLimit ? "Review Limit Reached" : userHasReviewedState ? "Edit Your Review" : "Write a Review"}
                     </button>
-                    {/* Chevron - shown whenever user has reviews (to select which one to edit) */}
-                    {userHasReviewedState && !isBanned && (
+                    {/* Chevron - shown whenever the button opens the menu rather than the form. */}
+                    {(userHasReviewedState || roleMenuOffersRoles) && !isBanned && (
                       <button
                         onClick={() => { setShowReviewDropdown(v => !v); setPendingDeleteReviewId(null); }}
                         aria-label="Show review options"
@@ -2674,7 +3594,10 @@ export default function BossProfile() {
 
                   {/* Dropdown panel */}
                   {showReviewDropdown && (
-                    <div className="absolute left-0 top-full mt-1.5 z-20 w-72 rounded-xl border border-border bg-background shadow-lg overflow-hidden">
+                    <div
+                      data-testid="review-menu"
+                      className="absolute left-0 top-full mt-1.5 z-20 w-72 rounded-xl border border-border bg-background shadow-lg overflow-hidden"
+                    >
                       {pendingDeleteReviewId ? (
                         /* Inline delete confirmation */
                         <div className="px-4 py-4">
@@ -2718,9 +3641,9 @@ export default function BossProfile() {
                             </button>
                           </div>
                         </div>
-                      ) : (
+                      ) : cachedUserReviews.length > 0 ? (
                         <>
-                          <p className="px-4 pt-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          <p className={MENU_SECTION_HEADING}>
                             Your Reviews - select to edit
                           </p>
                           {cachedUserReviews.map((review: any) => (
@@ -2801,29 +3724,68 @@ export default function BossProfile() {
                             </div>
                           ))}
                         </>
-                      )}
+                      ) : null}
                       {!pendingDeleteReviewId && (
-                        <div className="border-t border-border">
+                        /* The rule separates two lists. With nothing above it, it separates
+                           the menu's first row from its own edge. */
+                        <div className={cachedUserReviews.length > 0 ? "border-t border-border" : ""}>
                           {atReviewLimit ? (
                             <div className="px-4 py-3">
-                              <div className="flex items-center gap-2 text-sm text-muted-foreground opacity-50 cursor-not-allowed select-none">
-                                <span className="text-base leading-none">+</span> Add Another Role
+                              <div className="text-sm text-muted-foreground opacity-60 cursor-not-allowed select-none">
+                                Rate {manager.name?.split(" ")[0] || "this manager"} in another role
                               </div>
                               <p className="mt-1 text-xs text-muted-foreground">
                                 You've reached the maximum of 5 reviews per manager.
                               </p>
                             </div>
+                          ) : unratedRoles.length > 0 ? (
+                            <>
+                              {/*
+                                THE SECOND HALF OF THE SAME SENTENCE as the heading above: those
+                                are the reviews to edit, these are the roles to rate. Said once,
+                                over the list, rather than on every row.
+                              */}
+                              <p className={MENU_SECTION_HEADING}>
+                                {cachedUserReviews.length > 0
+                                  /* "Another" is only true of somebody who has rated one already.
+                                     To everybody else this list is the whole question. */
+                                  ? `Rate ${manager.name?.split(" ")[0] || "them"} in another role - select one`
+                                  : `Which role did ${manager.name?.split(" ")[0] || "they"} hold? - select one`}
+                              </p>
+                              {unratedRoles.map(role => (
+                                <button
+                                  key={role.roleId}
+                                  data-testid="review-menu-role"
+                                  onClick={() => startReviewInRole(role)}
+                                  className="w-full border-t border-border/50 px-4 py-2.5 text-left transition-colors hover:bg-muted/60"
+                                >
+                                  <p className="truncate text-sm font-medium text-foreground">
+                                    {role.title || "Role not recorded"}
+                                  </p>
+                                  <p className="truncate text-xs text-muted-foreground">
+                                    {role.company}
+                                    {role.periodKnown && role.startDate
+                                      ? ` · ${periodLabel(role.startDate, role.endDate, !role.endDate)}`
+                                      : ""}
+                                  </p>
+                                </button>
+                              ))}
+                              <button
+                                onClick={startReviewUnlisted}
+                                data-testid="review-menu-unlisted"
+                                className="w-full border-t border-border/50 px-4 py-2.5 text-left text-sm font-medium text-primary transition-colors hover:bg-primary/5"
+                              >
+                                A role that isn't listed
+                              </button>
+                            </>
                           ) : (
+                            /* Nothing to list: the roles have all been rated, or we hold none.
+                               The form's own picker is then the whole question. */
                             <button
-                              onClick={() => {
-                                setShowReviewDropdown(false);
-                                setReviewManagerCompany(manager.company);
-                                setReviewManagerTitle(manager.title);
-                                setReviewStep("details");
-                              }}
-                              className="w-full text-left px-4 py-3 text-sm font-medium text-primary hover:bg-primary/5 transition-colors flex items-center gap-2"
+                              onClick={startReviewUnlisted}
+                              className="w-full px-4 py-3 text-left text-sm font-medium text-primary transition-colors hover:bg-primary/5"
                             >
-                              <span className="text-base leading-none">+</span> Add Another Role
+                              Rate {manager.name?.split(" ")[0] || "them"} in another role
                             </button>
                           )}
                         </div>
@@ -4171,11 +5133,11 @@ export default function BossProfile() {
 
       {/* Write Review - Full-Screen Stepped Form */}
       {reviewStep && (() => {
-        const steps = ["details", "dates", "ratings"] as const;
+        const steps = ["details", "ratings"] as const;
         const stepIdx = steps.indexOf(reviewStep) + 1;
-        const stepTitles = { details: "Manager information", dates: "Work timeline", ratings: "Rate your experience" };
+        const stepTitles = { details: "Manager information", ratings: "Rate your experience" };
         const isLastStep = reviewStep === "ratings";
-        const submitDisabled = !reviewAllRated || !reviewAttested || !reviewIsDateValid || isDuplicateTitle || isManagerRoleOverlap || isSubmittingReview || !!reviewTitleError || !!reviewDateError || !!reviewSubmitError || !!pendingAutoSubmit;
+        const submitDisabled = !reviewAllRated || !reviewAttested || !reviewIsDateValid || isDuplicateTitle || isSubmittingReview || !!reviewTitleError || !!reviewDateError || !!reviewSubmitError || !!pendingAutoSubmit;
         return (
           <div className="fixed inset-0 z-50 flex flex-col bg-background">
             {/* Header */}
@@ -4183,8 +5145,7 @@ export default function BossProfile() {
               <button
                 onClick={() => {
                   if (reviewStep === "details") { reviewDraft.clear(); setReviewStep(null); setModalRatings(initializeRatings()); }
-                  else if (reviewStep === "dates") setReviewStep("details");
-                  else if (reviewStep === "ratings") { setReviewStep("dates"); setConflictAfterAuth(false); setShowCancelConfirm(false); }
+                  else if (reviewStep === "ratings") { setReviewStep("details"); setConflictAfterAuth(false); setShowCancelConfirm(false); }
                 }}
                 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors min-w-[60px]"
               >
@@ -4193,7 +5154,9 @@ export default function BossProfile() {
               </button>
               <div className="text-center">
                 <p className="text-sm font-semibold text-foreground">{stepTitles[reviewStep]}</p>
-                <p className="text-xs text-muted-foreground">Step {stepIdx} of 3 · {manager.name}</p>
+                {/* From the list, not a typed 3. It read "of 3" while the form had two steps, so
+                    the first screen announced a step that no longer exists. */}
+                <p className="text-xs text-muted-foreground">Step {stepIdx} of {steps.length} · {manager.name}</p>
               </div>
               <button
                 onClick={() => { reviewDraft.clear(); setReviewStep(null); setModalRatings(initializeRatings()); setPendingAutoSubmit(null); setConflictAfterAuth(false); setShowCancelConfirm(false); setIsReplacingReview(false); }}
@@ -4206,9 +5169,12 @@ export default function BossProfile() {
 
             {/* Progress bar */}
             <div className="h-1 bg-muted/60">
+              {/* OVER THE STEPS THERE ARE, for the same reason the line above it counts them: a
+                  bar stuck at two thirds on the last screen says the form is not finished when
+                  it is. */}
               <div
                 className="h-1 bg-[#2e0562] transition-all duration-300"
-                style={{ width: `${Math.round(stepIdx * 100 / 3)}%` }}
+                style={{ width: `${Math.round(stepIdx * 100 / steps.length)}%` }}
               />
             </div>
 
@@ -4238,69 +5204,85 @@ export default function BossProfile() {
                       either of those was the same contribution wearing a different shape depending
                       on which page somebody started from.
                     */}
+                    {/*
+                      WHO AND WHICH JOB, CARRIED ONTO THIS STEP.
+
+                      The role tile is on the step before, so this one named nobody: ten questions
+                      about a person whose name and job were one Back press away. One line, in the
+                      same words the tile states them in.
+                    */}
                     <div>
                       <h2 className="text-[22px] font-semibold text-foreground">
                         Rate {manager.name?.split(" ")[0] || "this manager"}
                       </h2>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        Rate them on each dimension. All 10 categories are required.
-                      </p>
                     </div>
 
                     {/*
                       Who it is posted as, then the ground rules, then the ratings, then the
                       attestation - the add-manager form's last step, in its order. Two forms
                       asking the same thing should not put the same blocks in different places.
-                    */}
-                    <div className="rounded-xl border border-border p-5 space-y-3">
-                      <p className="text-sm font-semibold text-foreground">🔒 Posting Anonymously</p>
-                      <div>
-                        <p className="text-xs text-muted-foreground mb-1">Your review will appear as:</p>
-                        <div className="flex items-center gap-3">
-                          <p className="font-medium text-foreground">{generatedName}</p>
-                          <button type="button"
-                            onClick={(e) => { e.preventDefault(); setGeneratedName(generateUsername()); }}
-                            className="text-xs text-primary hover:underline">
-                            Regenerate
-                          </button>
-                        </div>
-                      </div>
-                      <p className="text-xs text-muted-foreground">This name is randomly generated and cannot be linked back to you.</p>
-                    </div>
 
-                    {/* About your review - the add-manager form's panel, markup for markup. */}
-                    <div className="rounded-xl border border-border p-5 space-y-2">
-                      <p className="text-sm font-semibold text-foreground">About your review</p>
-                      <p className="text-xs text-muted-foreground">Your rating reflects your personal experience. All feedback is structured and opinion-based.</p>
+                      IN THE TILE'S OWN FRAME, like step one. These were `rounded-xl border p-5`
+                      panels beside a column of bare stars, so the two halves of one contribution
+                      looked like two different products.
+                    */}
+                    <TileCard>
+                      <p className="text-[13px] font-semibold leading-tight text-slate-900">
+                        🔒 Posting Anonymously
+                      </p>
+                      <p className="mt-2 text-[11px] text-slate-400">Your review will appear as:</p>
+                      <div className="flex items-center gap-3">
+                        <p className="text-sm font-medium text-foreground">{generatedName}</p>
+                        <button type="button"
+                          onClick={(e) => { e.preventDefault(); setGeneratedName(generateUsername()); }}
+                          className="text-xs text-primary hover:underline">
+                          Regenerate
+                        </button>
+                      </div>
+                      <p className="mt-2 text-[11px] text-slate-400">This name is randomly generated and cannot be linked back to you.</p>
+                    </TileCard>
+
+                    {/*
+                      THE SAME TILE AS STEP ONE, with the ratings where the dates were.
+
+                      Not a page of panels that resembles it. The person, the employer and the
+                      role are the same object on both steps, so they are the same card, and what
+                      the step asks sits inside it.
+                    */}
+                    <TileSubjectCard
+                      subjectName={manager.name}
+                      company={reviewManagerCompany || manager.company}
+                      domain={manager.companyDomain ?? null}
+                      logoUrl={manager.companyLogoUrl ?? null}
+                      brandfetchIconUrl={manager.companyBrandfetchIconUrl ?? null}
+                      title={reviewManagerTitle || manager.title || "Role not recorded"}
+                      period={reviewRolePeriod}
+                      country={countryLabel(reviewRoleEmployment?.locationCountry)}
+                    >
+                      <RatingsBlock
+                        blurb="All 10 categories are required."
+                        categories={RATING_CATEGORIES}
+                        valueOf={(c) => modalRatings[c] ?? null}
+                        onChange={(c, value) => setModalRatings((prev) => ({ ...prev, [c]: value }))}
+                      />
+                    </TileSubjectCard>
+
+                    <TileCard>
+                      <p className="text-[13px] font-semibold leading-tight text-slate-900">About your review</p>
+                      <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Your rating reflects your personal experience. All feedback is structured and opinion-based.</p>
                       <ul className="mt-2 space-y-1">
                         {[
                           "One review per role / time period",
                           "Duplicate or overlapping reviews are automatically blocked",
                           "No written reviews, only structured ratings",
                         ].map(item => (
-                          <li key={item} className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <span className="w-1 h-1 rounded-full bg-muted-foreground/60 flex-shrink-0" />
+                          <li key={item} className="flex items-start gap-2 text-[11px] text-slate-400">
+                            <span className="mt-1.5 h-1 w-1 flex-shrink-0 rounded-full bg-slate-300" />
                             {item}
                           </li>
                         ))}
                       </ul>
-                    </div>
-
-
-                    <div className="space-y-6">
-                      {RATING_CATEGORIES.map((category) => (
-                        <div key={category} className="border-b border-border pb-6 last:border-b-0">
-                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                            <label className="block text-sm font-semibold text-foreground">{category} <RequiredMark /></label>
-                            <StarRating
-                              value={modalRatings[category] || 0}
-                              onChange={(value) => setModalRatings((prev) => ({ ...prev, [category]: value }))}
-                              required={true}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    </TileCard>
 
                     {showReadyBanner && reviewAllRated && reviewIsDateValid && (
                       <div className="flex items-center gap-2 rounded-lg border border-green-500/40 bg-green-500/10 px-4 py-3 text-sm text-green-700">
@@ -4317,48 +5299,6 @@ export default function BossProfile() {
                 )}
 
                 {/* Step 2: when you worked with them */}
-                {reviewStep === "dates" && (
-                  <div className="space-y-8">
-                    {/* The same control the add form uses, so the same mistake reads the same way
-                        on either page rather than in two hand-written wordings. */}
-                    <WorkTimelineFields
-                      heading="Work timeline"
-                      subheading="Help us understand when this working relationship occurred."
-                      from={reviewWorkedFrom}
-                      until={reviewWorkedUntil}
-                      current={reviewCurrentlyWorking}
-                      onFromChange={setReviewWorkedFrom}
-                      onUntilChange={setReviewWorkedUntil}
-                      onCurrentChange={setReviewCurrentlyWorking}
-                      disableCurrentReason={isManagerRoleOverlap ? "overlap" : null}
-                      problem={
-                        isManagerRoleOverlap ? (
-                          <p className="text-xs text-red-600">You already have a review that overlaps this period. Each review must cover a distinct time range.</p>
-                        ) : reviewDateError ? (
-                          <p className="text-xs text-red-600">{reviewDateError}</p>
-                        ) : undefined
-                      }
-                    />
-                    {/*
-                      Asked where the dates are given. On a small team the period identifies the
-                      author to the manager, and only the author can judge whether that is safe.
-                    */}
-                    <HideDatesField hidden={reviewDatesHidden} onChange={setReviewDatesHidden} />
-
-                {/* Cross-user company conflict soft warning */}
-                    {crossUserCompanyConflict && !crossUserWarningDismissed && (
-                      <div className="rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
-                        <p className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">Possible company mismatch</p>
-                        <p className="text-sm text-amber-700 dark:text-amber-400 mb-3">Other reviews place this manager at a different company during this period. You may still be right. Dual roles, contracting, and transitions happen. Do you want to continue?</p>
-                        <div className="flex gap-2">
-                          <button type="button" onClick={() => setCrossUserWarningDismissed(true)} className="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700">Yes, continue</button>
-                          <button type="button" onClick={() => { setReviewWorkedFrom({ month: "", year: "" }); setReviewWorkedUntil({ month: "", year: "" }); setReviewCurrentlyWorking(false); }} className="rounded-md border border-amber-400 px-3 py-1.5 text-sm font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40">Go back</button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 {/* Step 1: who the review is about - the add form's first step, pre-filled */}
                 {reviewStep === "details" && (
                   <div className="space-y-6">
@@ -4366,8 +5306,67 @@ export default function BossProfile() {
                       <h2 className="text-[22px] font-semibold text-foreground">Write a Review</h2>
                     </div>
 
+                    {/*
+                      WHICH JOB, AS CHOICES.
+
+                      The dropdown below is what this replaces, and the condition on it is the
+                      reason somebody could look at this form and conclude the feature did not
+                      exist: it rendered only when careerHistory held MORE THAN ONE entry, so a
+                      manager with one job - or a search-created manager with none - offered no way
+                      to say which job, and no way at all to say the job was missing.
+
+                      This renders whatever the count is, because "none of these" is the choice
+                      that has to exist when the list is short or empty, and because an employment
+                      we do not hold is exactly the case a review should be able to add.
+                    */}
+                    {roleAwareSubmissionEnabled() ? (
+                      <>
+                        {/*
+                          WHO IS BEING RATED, AND WHERE THAT IS SAID.
+
+                          With SEVERAL employer tiles the person is settled before "which of their
+                          jobs" can be asked, so the name heads the list once, above them all.
+
+                          With ONE tile the tile says it, above the logo: the person, the employer
+                          and the role are one statement, and splitting the first off into a card
+                          of its own left the tile below it saying "Manager at MSN" about nobody.
+                          ReviewRoleChoice draws it there - see its `subjectName` - so this must
+                          not draw it again.
+                        */}
+                        {reviewScope.kind !== "role" && (
+                          <LockedSubjectName firstName={manager.name} lastName="" idPrefix="review" />
+                        )}
+                        <ReviewRoleChoice
+                          managerId={Number(manager.id)}
+                          managerName={manager.name}
+                          employments={roleEmployments}
+                          value={roleSelection}
+                          onChange={adoptRoleSelection}
+                          renderAddFields={renderRoleFields}
+                          renderTimeline={() => renderReviewTimeline(true)}
+                          addSummaries={reviewProposalSummaries}
+                          onRemoveAdd={removeProposedRole}
+                          problem={reviewLocationError}
+                          /*
+                            A FOLDED ANSWER CANNOT HIDE A COMPLAINT.
+
+                            Folding a role puts the period away with it, and the period is
+                            required - so a step refusing over it while it is out of sight would
+                            do nothing and say nothing when Next is pressed. Pressing Next bumps
+                            this, which unfolds whatever it is about to judge.
+                          */
+                          revealChosen={revealRole}
+                          loading={roleEmploymentsLoading}
+                          error={roleEmploymentsError}
+                          /* What the menu has already settled is not asked again. */
+                          scope={reviewScope}
+                          ratedRoleIds={ratedRoleIds}
+                        />
+                      </>
+                    ) : null}
+
                     {/* Role selector - lets reviewer pick which role they're reviewing */}
-                    {manager.careerHistory && manager.careerHistory.length > 1 && (
+                    {!roleAwareSubmissionEnabled() && manager.careerHistory && manager.careerHistory.length > 1 && (
                       <div>
                         {/* htmlFor/id: the label named nothing, so a screen reader announced a bare
                             combobox and clicking the label focused nothing. */}
@@ -4388,20 +5387,12 @@ export default function BossProfile() {
                             setReviewManagerTitle(ch.title ?? "");
                             setReviewManagerCompany(ch.company ?? "");
                             setReviewOpenField(null);
-                            if (ch.startDate) {
-                              const [y, m] = ch.startDate.split("-");
-                              setReviewWorkedFrom({ year: y ?? "", month: m ?? "" });
-                            } else {
-                              setReviewWorkedFrom({ month: "", year: "" });
-                            }
-                            if (ch.endDate) {
-                              const [y, m] = ch.endDate.split("-");
-                              setReviewWorkedUntil({ year: y ?? "", month: m ?? "" });
-                              setReviewCurrentlyWorking(false);
-                            } else {
-                              setReviewWorkedUntil({ month: "", year: "" });
-                              setReviewCurrentlyWorking(true);
-                            }
+                            /*
+                              The role, not the reader's period, and the period is left alone.
+                              Choosing which role is being reviewed used to fill in when THEY
+                              worked with the manager from that employment's own dates. Neither
+                              filled in nor wiped now: see adoptRoleSelection.
+                            */
                           }}
                           className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-[#2e0562]"
                         >
@@ -4430,47 +5421,26 @@ export default function BossProfile() {
                       reviews.manager_company and manager_title snapshot per review, so one
                       reviewer can never rewrite the profile everybody else sees.
                     */}
-                    <ManagerIdentityFields
-                      value={{
-                        firstName: manager.name,
-                        lastName:  "",
-                        title:     reviewManagerTitle || manager.title,
-                        company:   reviewManagerCompany || manager.company,
-                        status:    reviewManagerStatus,
-                        location:  reviewLocation,
-                      }}
-                      onChange={next => {
-                        if (next.title !== undefined) { setReviewManagerTitle(next.title); setReviewTitleError(null); setConflictAfterAuth(false); }
-                        if (next.company !== undefined) { setReviewManagerCompany(next.company); setReviewTitleError(null); setConflictAfterAuth(false); }
-                        /*
-                          Answering the question clears the complaint about not answering it.
+                    {/*
+                      ASKED ONLY WHEN THERE IS NOTHING TO READ IT FROM.
 
-                          Every other field on this step cleared its own error on change; the
-                          location did not, so "Where did this manager work? Add a location."
-                          stayed on screen after a location had been chosen - and the only way to
-                          get rid of it was to press Next and have it re-evaluated.
-                        */
-                        if (next.location !== undefined) {
-                          setReviewLocation(next.location);
-                          setReviewLocationError(null);
-                        }
-                        if (next.status !== undefined) setReviewManagerStatus(next.status);
-                      }}
-                      locationError={reviewLocationError ?? undefined}
-                      lockName
-                      open={reviewOpenField}
-                      onOpen={setReviewOpenField}
-                      onClose={() => setReviewOpenField(null)}
-                      companyId={manager.companyId ?? undefined}
-                      companyName={reviewManagerCompany || manager.company}
-                      companyLogoUrl={manager.companyLogoUrl ?? undefined}
-                      idPrefix="review"
-                      titleError={(isDuplicateTitle || reviewTitleError) ? (
-                        <p className="mt-1.5 text-xs text-red-600">
-                          {reviewTitleError || "You've already reviewed this role at this company."}
-                        </p>
-                      ) : undefined}
-                    />
+                      A chosen record already states the title, the employer and the location, so
+                      re-asking would be asking somebody to retype what they had just picked, and a
+                      retyped answer is a new assertion rather than the record's. Unchanged for the
+                      legacy path and for the add path, which is the current production screen for
+                      adding and rating in one go.
+                    */}
+                    {!roleAwareSubmissionEnabled() && identityFields}
+
+                    {/*
+                      NO PICKER MEANS NO CARD TO PUT IT ON.
+
+                      With the role picker off there are no tiles, so the period goes below the
+                      typed fields - still on this step, because the step it used to have is gone
+                      on both paths. Full size here: it is the last question on a full-width step,
+                      not a section inside a card.
+                    */}
+                    {!roleAwareSubmissionEnabled() && renderReviewTimeline(false)}
 
                     <div ref={reviewSubmitAreaRef} />
                   </div>
@@ -4599,12 +5569,53 @@ export default function BossProfile() {
                       onClick={() => {
                         if (reviewStep === "details") {
                           /*
+                            FIRST, SHOW WHAT IS ABOUT TO BE JUDGED.
+
+                            The chosen role can be folded away, and every check below complains
+                            about something inside it: the location and the title live in its
+                            fields, the period in the block under them. Said into a closed row,
+                            a refusal is a button that does nothing. See ReviewRoleChoice's
+                            revealChosen.
+                          */
+                          setRevealRole(n => n + 1);
+                          /*
                             The location is asked for on this step and is required. It is separate
                             state, so no draft validator sees it - the field carried a required
                             asterisk with nothing enforcing it, hidden by the IP prefill that used
                             to fill it in. Same rule as the workplace rating.
                           */
-                          if (!hasDeclaredLocation(reviewLocation)) {
+                          /*
+                            A CHOSEN RECORD ALREADY ANSWERS THIS.
+
+                            The employment carries the title, the employer and the location, so
+                            demanding the location field here would block the step on a question
+                            the reader has been shown no field for - the "dead button and no
+                            reason" failure this same handler exists to avoid.
+                          */
+                          /*
+                            NOTHING PICKED YET is its own answer, and its own message.
+
+                            With the picker on, the step's question is "which role". Falling through
+                            to the location complaint would point at a field that lives inside the
+                            add tile, which is collapsed - the "dead button and no reason" failure
+                            this handler exists to prevent, just with an extra step.
+                          */
+                          if (roleAwareSubmissionEnabled() && roleSelection === null) {
+                            setReviewLocationError(
+                              "Choose which role you're rating, or add a different one."
+                            );
+                            return;
+                          }
+                          /*
+                            A PROPOSED ROLE MUST BE COMPLETE, and the same way the career editor
+                            judges complete. An empty title sailed past this and became a rating
+                            against an untitled job.
+                          */
+                          if (reviewProposalProblem) {
+                            setReviewLocationError(reviewProposalProblem);
+                            return;
+                          }
+                          if (!roleChosen && !hasDeclaredLocation(reviewLocation)) {
                             /*
                               The subject is the MANAGER, not the contributor. "Where did you
                               work?" asked about the reader on a form whose every other question
@@ -4615,10 +5626,27 @@ export default function BossProfile() {
                             setReviewOpenField("location");
                             return;
                           }
+                          /*
+                            THE PERIOD IS PART OF THIS STEP NOW, so this step is what refuses for
+                            it.
+
+                            Said here rather than left to a disabled button, for the same reason
+                            the two checks above are: WorkTimelineFields states its own problem
+                            only once a From has been given, so an untouched block beside a dead
+                            Next explains nothing. An overlap and an unacknowledged company
+                            mismatch already show their own message, so this does not talk over
+                            them.
+                          */
+                          if (!reviewIsDateValid) {
+                            setReviewDateError(
+                              `Add the dates you worked with ${manager.name?.split(" ")[0] || "this manager"}.`
+                            );
+                            return;
+                          }
+                          if (reviewDateError) return;
                           setReviewLocationError(null);
-                          setReviewStep("dates");
+                          setReviewStep("ratings");
                         }
-                        else if (reviewStep === "dates") setReviewStep("ratings");
                         else if (reviewStep === "ratings") handleSubmitReview();
                       }}
                       /*
@@ -4637,7 +5665,16 @@ export default function BossProfile() {
                         for a click to add.
                       */
                       aria-disabled={
-                        reviewStep === "details" && !hasDeclaredLocation(reviewLocation)
+                        reviewStep === "details"
+                        && (!!reviewProposalProblem
+                            || (!roleChosen && !hasDeclaredLocation(reviewLocation))
+                            /*
+                              Soft, not hard. The timeline is rendered on the chosen card, so
+                              before a role is picked there is nothing on screen to point at - and
+                              a hard-disabled button cannot say so. The handler can.
+                            */
+                            || !reviewIsDateValid
+                            || !!reviewDateError)
                           ? true
                           : undefined
                       }
@@ -4651,7 +5688,6 @@ export default function BossProfile() {
                           the thing that makes a long form get abandoned.
                         */
                         (reviewStep === "details" && (isDuplicateTitle || !!reviewTitleError)) ||
-                        (reviewStep === "dates" && (!reviewIsDateValid || !!reviewDateError)) ||
                         (isLastStep && submitDisabled)
                       }
                       className={`w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#2e0562] px-4 py-3 font-medium text-white transition-all hover:bg-[#2e0562]/90 disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-[#2e0562] ${isLastStep && showReadyBanner ? "ring-2 ring-[#2e0562] ring-offset-2" : ""}`}
@@ -4696,6 +5732,21 @@ export default function BossProfile() {
           }}
           onSubmitted={({ positions, nameChanged }) => {
             queryClient.invalidateQueries({ queryKey: managerQueryKey });
+            /*
+              THE PENDING-EDIT BANNER READS A QUERY OF ITS OWN, SO IT HAS TO BE INVALIDATED HERE.
+
+              "Edit pending review" is rendered from ["manager-pending-edits", id], and this
+              handler used to refresh only the manager. The cached empty list therefore survived
+              the submission and the banner appeared on the next full load instead of now: the
+              toast said the changes had been sent, and the page then showed no sign of them. That
+              banner is the only thing telling its author the difference between saved and
+              published, so somebody who happened to reload was reassured and somebody who did not
+              was left wondering whether the contribution had gone anywhere.
+
+              The career editor is the one client path that creates an edit request, and every
+              successful submission - including one resumed after signing in - arrives here.
+            */
+            queryClient.invalidateQueries({ queryKey: ["manager-pending-edits", manager.id] });
             toast.success("Thank you", {
               description: positions === 0 && nameChanged
                 ? "Your name correction has been sent for review."
@@ -4707,11 +5758,19 @@ export default function BossProfile() {
 
       {/* Edit Review - Full-Screen Stepped Form */}
       {editReviewStep && user && (() => {
-        const steps = ["details", "dates", "ratings"] as const;
-        const stepIdx = steps.indexOf(editReviewStep) + 1;
-        const stepTitles = { details: "Manager information", dates: "Work timeline", ratings: "Update your ratings" };
+        /*
+          TWO STEPS: the review, then the ratings.
+
+          The period was a screen of its own, reached after this one, carrying no name, no
+          employer and no job title - the same split the write flow had until it moved onto the
+          role card. It is asked here now, inside the one card that holds everything else being
+          edited. A saved draft can still say "dates"; restoring it maps to "details".
+        */
+        const steps = ["details", "ratings"] as const;
+        const stepIdx = steps.indexOf(editReviewStep as "details" | "ratings") + 1;
+        const stepTitles = { details: "Manager information", dates: "Manager information", ratings: "Update your ratings" };
         const isLastStep = editReviewStep === "ratings";
-        const submitDisabled = !editReviewAllRated || !editReviewIsDateValid || isEditDuplicateTitle || isEditManagerRoleOverlap;
+        const submitDisabled = !editReviewAllRated || !editReviewIsDateValid || isEditDuplicateTitle;
         return (
           <div className="fixed inset-0 z-50 flex flex-col bg-background">
             {/* Header */}
@@ -4719,8 +5778,7 @@ export default function BossProfile() {
               <button
                 onClick={() => {
                   if (editReviewStep === "details") { clearFormDraft(editDraftKey); setEditReviewStep(null); setEditingReviewId(null); }
-                  else if (editReviewStep === "dates") setEditReviewStep("details");
-                  else if (editReviewStep === "ratings") setEditReviewStep("dates");
+                  else if (editReviewStep === "ratings") setEditReviewStep("details");
                 }}
                 className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors min-w-[60px]"
               >
@@ -4729,7 +5787,10 @@ export default function BossProfile() {
               </button>
               <div className="text-center">
                 <p className="text-sm font-semibold text-foreground">{stepTitles[editReviewStep]}</p>
-                <p className="text-xs text-muted-foreground">Step {stepIdx} of 3 · {manager.name}</p>
+                {/* From the list, not a typed 3 - the same fix the write flow above carries.
+                    This form has two steps and announced three, so somebody correcting a rating
+                    was told at the end that a step was still to come. */}
+                <p className="text-xs text-muted-foreground">Step {stepIdx} of {steps.length} · {manager.name}</p>
               </div>
               <button
                 onClick={() => { clearFormDraft(editDraftKey); setEditReviewStep(null); setEditingReviewId(null); }}
@@ -4742,7 +5803,9 @@ export default function BossProfile() {
 
             {/* Progress bar */}
             <div className="h-1 bg-muted/60">
-              <div className="h-1 bg-[#2e0562] transition-all duration-300" style={{ width: `${stepIdx * 25}%` }} />
+              {/* See the write flow's bar: over the steps there are, not a quarter at a time. */}
+              <div className="h-1 bg-[#2e0562] transition-all duration-300"
+                   style={{ width: `${Math.round(stepIdx * 100 / steps.length)}%` }} />
             </div>
 
             {/* Scrollable content */}
@@ -4758,79 +5821,57 @@ export default function BossProfile() {
                     </div>
 
                     {/*
-                      The same block the write flow renders, and the same one the add form renders.
-                      Editing opens with the original review's values already in it - including the
-                      location it was filed under, which must not be re-derived from wherever the
-                      manager works now.
+                      THE SAME COMPONENT THE WRITE FORM USES, NOT A LOOKALIKE.
+
+                      These two screens ask the same thing about the same object - this person, at
+                      this employer, in this role, and when you worked with them - and they were
+                      built twice. They drifted exactly as section 46 says they will: the write
+                      form had the role as a tile row with a radio, a SELECTED badge, a chevron
+                      and Done editing, with the period opening inside the row; this one had a
+                      plain block with none of those and the period below the card. Two shapes for
+                      one question, and no amount of matching them by hand holds, because the next
+                      change lands on one of them.
+
+                      So the picker renders here too, scoped to the single role this rating is of.
+                      Nothing is chosen - that was settled when the rating was written - so the
+                      change handler does nothing and the row simply folds and unfolds.
+
+                      FALLBACK, where the flag is off or no employment matches the rating: the
+                      record stated plainly. A rating filed before its employment was recorded
+                      must not lose its edit form over it.
                     */}
-                    <ManagerIdentityFields
-                      value={{
-                        firstName: manager.name,
-                        lastName:  "",
-                        title:     editManagerTitle || manager.title,
-                        company:   editManagerCompany || manager.company,
-                        status:    editManagerStatus,
-                        location:  editLocation,
-                      }}
-                      onChange={next => {
-                        if (next.title !== undefined) { setEditManagerTitle(next.title); setEditReviewTitleError(null); }
-                        if (next.company !== undefined) { setEditManagerCompany(next.company); setEditReviewTitleError(null); editCompany.bind.onChange(next.company); }
-                        if (next.location !== undefined) setEditLocation(next.location);
-                        if (next.status !== undefined) setEditManagerStatus(next.status);
-                      }}
-                      lockName
-                      open={editOpenField}
-                      onOpen={setEditOpenField}
-                      onClose={() => setEditOpenField(null)}
-                      companyId={manager.companyId ?? undefined}
-                      companyName={editManagerCompany || manager.company}
-                      companyLogoUrl={manager.companyLogoUrl ?? undefined}
-                      onCompanyIdChange={editCompany.bind.onCompanyIdChange}
-                      onCompanySuggestionSelect={editCompany.bind.onSuggestionSelect}
-                      idPrefix="edit-review"
-                      titleError={(isEditDuplicateTitle || editReviewTitleError) ? (
-                        <p className="mt-1.5 text-xs text-red-600">
-                          {editReviewTitleError || "You've already reviewed this role at this company."}
-                        </p>
-                      ) : undefined}
-                    />
+                    {editRoleChoiceValue ? (
+                      <ReviewRoleChoice
+                        managerId={Number(manager.id)}
+                        managerName={manager.name}
+                        employments={roleEmployments}
+                        value={editRoleChoiceValue}
+                        /* The role is settled. Pressing the row folds it; it cannot re-pick. */
+                        onChange={() => {}}
+                        renderTimeline={renderEditTimeline}
+                        scope={{ kind: "role", roleId: editRoleChoiceValue.roleId as number }}
+                        loading={roleEmploymentsLoading}
+                        error={roleEmploymentsError}
+                      />
+                    ) : (
+                      <TileSubjectCard
+                        subjectName={manager.name}
+                        company={editManagerCompany || manager.company}
+                        domain={manager.companyDomain ?? null}
+                        logoUrl={manager.companyLogoUrl ?? null}
+                        brandfetchIconUrl={manager.companyBrandfetchIconUrl ?? null}
+                        title={editManagerTitle || manager.title || "Role not recorded"}
+                        period={editRolePeriod}
+                        country={countryLabel(editRoleEmployment?.locationCountry)}
+                      >
+                        {renderEditTimeline()}
+                      </TileSubjectCard>
+                    )}
 
-                  </div>
-                )}
-
-                {/* Step 2: Dates */}
-                {editReviewStep === "dates" && (
-                  <div className="space-y-8">
-                    <WorkTimelineFields
-                      heading="Work timeline"
-                      subheading="Help us understand when this working relationship occurred."
-                      from={editWorkedFrom}
-                      until={editWorkedUntil}
-                      current={editCurrentlyWorking}
-                      onFromChange={setEditWorkedFrom}
-                      onUntilChange={setEditWorkedUntil}
-                      onCurrentChange={setEditCurrentlyWorking}
-                      disableCurrentReason={isEditManagerRoleOverlap ? "overlap" : null}
-                      problem={
-                        isEditManagerRoleOverlap ? (
-                          <p className="text-xs text-red-600">You already have a review that overlaps this period. Each review must cover a distinct time range.</p>
-                        ) : editReviewDateError ? (
-                          <p className="text-xs text-red-600">{editReviewDateError}</p>
-                        ) : undefined
-                      }
-                    />
-                    <HideDatesField hidden={editDatesHidden} onChange={setEditDatesHidden} />
-
-                    {/* Cross-user company conflict soft warning */}
-                    {editCrossUserCompanyConflict && !editCrossUserWarningDismissed && (
-                      <div className="rounded-lg border border-amber-400 bg-amber-50 dark:bg-amber-950/30 px-4 py-3">
-                        <p className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">Possible company mismatch</p>
-                        <p className="text-sm text-amber-700 dark:text-amber-400 mb-3">Other reviews place this manager at a different company during this period. You may still be right. Dual roles, contracting, and transitions happen. Do you want to continue?</p>
-                        <div className="flex gap-2">
-                          <button type="button" onClick={() => setEditCrossUserWarningDismissed(true)} className="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700">Yes, continue</button>
-                          <button type="button" onClick={() => { setEditWorkedFrom({ month: "", year: "" }); setEditWorkedUntil({ month: "", year: "" }); setEditCurrentlyWorking(false); }} className="rounded-md border border-amber-400 px-3 py-1.5 text-sm font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40">Go back</button>
-                        </div>
-                      </div>
+                    {(isEditDuplicateTitle || editReviewTitleError) && (
+                      <p className="mt-1.5 text-xs text-red-600">
+                        {editReviewTitleError || "You've already reviewed this role at this company."}
+                      </p>
                     )}
                   </div>
                 )}
@@ -4839,66 +5880,66 @@ export default function BossProfile() {
                 {editReviewStep === "ratings" && (
                   <div className="space-y-6">
                     {/* The ratings last, behind who and when - the order every form uses. */}
+                    {/* Who and which job, carried onto this step. See the write form's copy. */}
                     <div>
-                      <h2 className="text-[22px] font-semibold text-foreground">Update your ratings</h2>
-                      <p className="mt-1 text-sm text-muted-foreground">
-                        Rate them on each dimension. All 10 categories are required.
-                      </p>
+                      <h2 className="text-[22px] font-semibold text-foreground">
+                        Update your ratings
+                      </h2>
                     </div>
+
                     {/*
-                      The add-manager form's identity card, markup for markup - a heading plus a
-                      differently-shaped panel made the same information read as a different
-                      question depending on which form you were on.
+                      The add-manager form's identity card, in the tile frame step one uses.
 
                       No Regenerate here, and that is the only difference: an edit keeps the name
                       the review already carries, because changing it would make one person look
                       like two to anybody who had already read it.
                     */}
-                    <div className="rounded-xl border border-border p-5 space-y-3">
-                      <p className="text-sm font-semibold text-foreground">🔒 Posting Anonymously</p>
-                      <div>
-                        <p className="text-xs text-muted-foreground mb-1">Your review will appear as:</p>
-                        <div className="flex items-center gap-3">
-                          <p className="font-medium text-foreground">
-                            {editAuthorType === "username" ? `@${user.username}` : editAuthorType === "real_name" ? `${user.firstName} ${user.lastName}` : editGeneratedName}
-                          </p>
-                        </div>
-                      </div>
-                      <p className="text-xs text-muted-foreground">This opinion keeps the name you originally posted it under.</p>
-                    </div>
+                    <TileCard>
+                      <p className="text-[13px] font-semibold leading-tight text-slate-900">
+                        🔒 Posting Anonymously
+                      </p>
+                      <p className="mt-2 text-[11px] text-slate-400">Your review will appear as:</p>
+                      <p className="text-sm font-medium text-foreground">
+                        {editAuthorType === "username" ? `@${user.username}` : editAuthorType === "real_name" ? `${user.firstName} ${user.lastName}` : editGeneratedName}
+                      </p>
+                      <p className="mt-2 text-[11px] text-slate-400">This opinion keeps the name you originally posted it under.</p>
+                    </TileCard>
 
-                    {/* About your review - the add-manager form's panel, markup for markup. */}
-                    <div className="rounded-xl border border-border p-5 space-y-2">
-                      <p className="text-sm font-semibold text-foreground">About your review</p>
-                      <p className="text-xs text-muted-foreground">Your rating reflects your personal experience. All feedback is structured and opinion-based.</p>
+                    {/* The same tile as step one, with the ratings where the dates were. */}
+                    <TileSubjectCard
+                      subjectName={manager.name}
+                      company={editManagerCompany || manager.company}
+                      domain={manager.companyDomain ?? null}
+                      logoUrl={manager.companyLogoUrl ?? null}
+                      brandfetchIconUrl={manager.companyBrandfetchIconUrl ?? null}
+                      title={editManagerTitle || manager.title || "Role not recorded"}
+                      period={editRolePeriod}
+                      country={countryLabel(editRoleEmployment?.locationCountry)}
+                    >
+                      <RatingsBlock
+                        blurb="All 10 categories are required."
+                        categories={RATING_CATEGORIES}
+                        valueOf={(c) => editReviewData[c] ?? null}
+                        onChange={(c, value) => setEditReviewData((prev) => ({ ...prev, [c]: value }))}
+                      />
+                    </TileSubjectCard>
+
+                    <TileCard>
+                      <p className="text-[13px] font-semibold leading-tight text-slate-900">About your review</p>
+                      <p className="mt-2 text-[11px] leading-relaxed text-slate-400">Your rating reflects your personal experience. All feedback is structured and opinion-based.</p>
                       <ul className="mt-2 space-y-1">
                         {[
                           "One review per role / time period",
                           "Duplicate or overlapping reviews are automatically blocked",
                           "No written reviews, only structured ratings",
                         ].map(item => (
-                          <li key={item} className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <span className="w-1 h-1 rounded-full bg-muted-foreground/60 flex-shrink-0" />
+                          <li key={item} className="flex items-start gap-2 text-[11px] text-slate-400">
+                            <span className="mt-1.5 h-1 w-1 flex-shrink-0 rounded-full bg-slate-300" />
                             {item}
                           </li>
                         ))}
                       </ul>
-                    </div>
-
-                    <div className="space-y-6">
-                      {RATING_CATEGORIES.map((category) => (
-                        <div key={category} className="border-b border-border pb-6 last:border-b-0">
-                          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                            <label className="block text-sm font-semibold text-foreground">{category} <RequiredMark /></label>
-                            <StarRating
-                              value={editReviewData[category] || 0}
-                              onChange={(value) => setEditReviewData((prev) => ({ ...prev, [category]: value }))}
-                              required={true}
-                            />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    </TileCard>
                   </div>
                 )}
 
@@ -4917,17 +5958,37 @@ export default function BossProfile() {
                 <div className="flex gap-3">
                   <button
                     onClick={() => {
-                      if (editReviewStep === "details") setEditReviewStep("dates");
-                      else if (editReviewStep === "dates") setEditReviewStep("ratings");
+                      if (editReviewStep === "details") {
+                        /*
+                          SAID, NOT MERELY REFUSED - the write form's rule, for the same reason.
+                          WorkTimelineFields states its own problem only once a From has been
+                          given, so an emptied period beside a dead button explains nothing. An
+                          overlap already shows its own message, so this does not talk over it.
+                        */
+                        if (!editReviewIsDateValid) {
+                          setEditReviewDateError(
+                            `Add the dates you worked with ${manager.name?.split(" ")[0] || "this manager"}.`
+                          );
+                          return;
+                        }
+                        if (editReviewDateError) return;
+                        setEditReviewStep("ratings");
+                      }
                       else if (editReviewStep === "ratings") handleEditReview();
                     }}
+                    /* Greyed, still clickable, so the handler above can say why. */
+                    aria-disabled={
+                      editReviewStep === "details"
+                      && (!editReviewIsDateValid || !!editReviewDateError)
+                        ? true
+                        : undefined
+                    }
                     disabled={
-                      // Only what this step asked about - the ratings are two steps further on.
+                      // Only what this step asked about - the ratings are a step further on.
                       (editReviewStep === "details" && isEditDuplicateTitle) ||
-                      (editReviewStep === "dates" && !editReviewIsDateValid) ||
                       (isLastStep && submitDisabled)
                     }
-                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-[#2e0562] px-4 py-3 font-medium text-white transition-all hover:bg-[#2e0562]/90 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg bg-[#2e0562] px-4 py-3 font-medium text-white transition-all hover:bg-[#2e0562]/90 disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-[#2e0562]"
                   >
                     {isLastStep ? "Save Changes" : "Next"}
                   </button>

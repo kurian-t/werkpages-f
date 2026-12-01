@@ -778,7 +778,18 @@ export default function AccountSettings() {
             return newFrom <= existUntil! && existFrom <= newUntil;
           });
         })();
-        const datesValid = !!editWorkedFrom.month && !!editWorkedFrom.year && (editCurrentlyWorking || (!!editWorkedUntil.month && !!editWorkedUntil.year)) && !dateInvalid && !isEditManagerRoleOverlap;
+        /*
+          AN OVERLAP IS NOT A FAULT IN THESE DATES. See BossProfile's isManagerRoleOverlap.
+
+          It held Save Changes closed here until 2026-11-30, on a rule the server has never held
+          and that the role menu now invites people to break: somebody can work with one manager in
+          two roles at once, at two employers at once, or across a move. What is refused is a
+          second review of the SAME role, there and here.
+
+          Left in place, this would have been the half of the rule that survived - so a pair of
+          reviews the profile accepts could not have their dates corrected afterwards.
+        */
+        const datesValid = !!editWorkedFrom.month && !!editWorkedFrom.year && (editCurrentlyWorking || (!!editWorkedUntil.month && !!editWorkedUntil.year)) && !dateInvalid;
         const allRated = Object.values(editReviewData).filter(r => r >= 1).length === RATING_CATEGORIES.length;
         return (
           <div className="fixed inset-0 z-50 flex flex-col bg-background">
@@ -872,8 +883,8 @@ export default function AccountSettings() {
                       </p>
                       <ul className="space-y-1">
                         {[
-                          "One review per role / time period",
-                          "Duplicate or overlapping reviews are automatically blocked",
+                          "One review per role at a company",
+                          "A second review of a role you have already rated is blocked",
                           "No written reviews, only structured ratings",
                         ].map(item => (
                           <li key={item} className="flex items-start gap-2 text-xs text-muted-foreground">
@@ -956,9 +967,9 @@ export default function AccountSettings() {
                       </div>
                       {dateInvalid && <p className="mt-3 text-xs text-red-600">The 'from' date cannot be after the 'to' date.</p>}
                       {isEditManagerRoleOverlap && (
-                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5">
-                          <AlertCircle size={15} className="mt-0.5 flex-shrink-0 text-red-500" />
-                          <p className="text-xs text-red-700">You already have a review that overlaps this period. Each review must cover a distinct time range.</p>
+                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2.5">
+                          <AlertCircle size={15} className="mt-0.5 flex-shrink-0 text-amber-600" />
+                          <p className="text-xs text-amber-800">You already have a review that overlaps this period. That is fine if this is a different role: people work with the same manager in two roles, at two employers, or across a move.</p>
                         </div>
                       )}
                     </div>

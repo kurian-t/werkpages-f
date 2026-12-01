@@ -713,7 +713,8 @@ function CandidateProfile({
               <EmploymentChoice
                 key={e.roleId ?? `current-${i}`}
                 employment={e}
-                candidate={candidate}
+                managerId={candidate.id}
+                managerName={candidate.name}
                 value={value}
                 onChange={onChange}
               />
@@ -773,7 +774,8 @@ function CandidateProfile({
                       <EmploymentChoice
                         key={e.roleId ?? `current-${i}`}
                         employment={e}
-                        candidate={candidate}
+                        managerId={candidate.id}
+                        managerName={candidate.name}
                         value={value}
                         onChange={onChange}
                       />
@@ -823,21 +825,32 @@ function CandidateProfile({
   );
 }
 
-function EmploymentChoice({
+/*
+  ONE ROW IMPLEMENTATION, TWO FORMS.
+
+  It took a whole Candidate and read exactly two fields off it, which tied the row to the
+  identification screen's data shape. The review form on a manager's own profile asks the same
+  question of the same rows - which of this person's jobs are you rating - and has no Candidate to
+  pass, so the choice was a copy of this control or this change. Section 46: a control that asks
+  the same question is written once.
+*/
+export function EmploymentChoice({
   employment,
-  candidate,
+  managerId,
+  managerName,
   value,
   onChange,
 }: {
   employment: Employment;
-  candidate: Candidate;
+  managerId: number;
+  managerName: string;
   value: IdentitySelection | null;
   onChange: (s: IdentitySelection | null) => void;
 }) {
   const selectable = isSelectable(employment);
   const chosen =
     value?.kind === "existing" &&
-    value.managerId === candidate.id &&
+    value.managerId === managerId &&
     value.roleId === employment.roleId;
 
   /*
@@ -852,17 +865,13 @@ function EmploymentChoice({
     if (selectable && employment.roleId !== null) {
       onChange({
         kind: "existing",
-        managerId: candidate.id,
-        managerName: candidate.name,
+        managerId,
+        managerName,
         roleId: employment.roleId,
         employment,
       });
     } else {
-      onChange({
-        kind: "proposeEmployment",
-        managerId: candidate.id,
-        managerName: candidate.name,
-      });
+      onChange({ kind: "proposeEmployment", managerId, managerName });
     }
   };
 

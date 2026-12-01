@@ -46,6 +46,20 @@ export interface Employment {
   endDate: string | null;
   /** False exactly when `roleId` is null. Read this rather than re-deriving it. */
   selectable: boolean;
+  /**
+   * Where the job was, each part independently optional.
+   *
+   * The employment's OWN declaration, with no inheritance from the manager record: V109 inherits
+   * onto the CURRENT role only, because the manager's present-day location is not evidence about
+   * where a job was held years ago. So an absent value means genuinely unknown, and a renderer
+   * drops the line rather than printing a partial address.
+   *
+   * Prefixed because `state` on this type already means the EMPLOYMENT's state, accepted or
+   * proposed, which is what decides whether a rating attached to it publishes.
+   */
+  locationCountry?: string | null;
+  locationState?: string | null;
+  locationCity?: string | null;
   /*
     THE EMPLOYER'S LOGO IDENTITY, resolved rather than guessed.
 
@@ -119,6 +133,29 @@ export async function identifyManager(input: {
   return (await res.json()) as IdentifyResult;
 }
 
+/**
+ * The employments of a manager the contributor has already opened.
+ *
+ * <p>For the review form on a manager's profile, where identification has nothing left to answer:
+ * the person is the profile being read. `identifyManager` searches by NAME, so using it here would
+ * mean splitting the name apart and trusting the matcher to hand back the row already on screen.
+ *
+ * Read-only. Creates nothing.
+ */
+export async function fetchManagerEmployments(managerId: number): Promise<Employment[]> {
+  const res = await fetch(`${API_BASE}/api/managers/${managerId}/selectable-employments`, {
+    credentials: "include",
+  });
+  if (res.status === 404) {
+    // The server's flag is off, so the flow does not exist rather than having failed. The caller
+    // falls back to the typed fields, which is exactly the legacy behaviour.
+    throw new RoleAwareDisabledError();
+  }
+  if (!res.ok) throw new Error(`employments failed: ${res.status}`);
+  const body = (await res.json()) as { employments?: Employment[] };
+  return body.employments ?? [];
+}
+
 export class RoleAwareDisabledError extends Error {
   constructor() {
     super("The role-aware contribution flow is not enabled");
@@ -135,8 +172,31 @@ export class RoleAwareDisabledError extends Error {
 export type IdentitySelection =
   /** They picked a person AND one of that person's canonical employments. */
   | { kind: "existing"; managerId: number; managerName: string; roleId: number; employment: Employment }
-  /** They picked a person, but none of the employments shown is the job they worked under. */
-  | { kind: "proposeEmployment"; managerId: number; managerName: string }
+  /**
+   * They picked a person, but none of the employments shown is the job they worked under.
+   *
+   * <p>Two shapes of the same answer, told apart by {@code employerKey}. Set, and the employer is
+   * one we already hold: the tile they opened names it, so the form does not ask again and cannot
+   * be given a company that contradicts the heading above the fields. Absent, and the employer is
+   * new too, which is the only case where the company is still a question.
+   */
+  | { kind: "proposeEmployment"; managerId: number; managerName: string;
+      employerKey?: string | null; companyId?: number | null; company?: string | null;
+      /**
+       * Set when this proposal is FOR a role the screen shows but holds no record of.
+       *
+       * <p>A manager's current role usually has no {@code career_history} row - every
+       * search-created profile is like that - so it cannot be selected and rating it means
+       * proposing the employment. That is the same submission as "a role we do not hold", but it
+       * is not the same ANSWER: the reader picked a job the screen named, and a form that
+       * responded by offering to describe a different one read as refusing the only role there
+       * was.
+       *
+       * <p>So the two are told apart here. Present means the questions belong inside that row,
+       * and its own title is adopted rather than asked for again. The title may still be null,
+       * where the record has none, and then it IS asked.
+       */
+      forShownRole?: { title: string | null } }
   /** None of the candidates is the person. The manager and the employment are both new. */
   | { kind: "proposeManager" };
 

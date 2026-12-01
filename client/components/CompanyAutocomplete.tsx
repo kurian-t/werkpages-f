@@ -441,6 +441,17 @@ export function CompanyAutocomplete({ value, onChange, onSuggestionSelect, onCom
         placeholder={placeholder}
         autoFocus={autoFocus}
         maxLength={100}
+        /*
+          THE BROWSER MUST NOT OFFER ITS OWN LIST OVER THIS ONE.
+
+          Without it, a field with a name the person has typed into before gets the browser's
+          saved-values popup, which opens ON TOP of these suggestions and hides them: two lists of
+          company names, one of them without logos, domains or any connection to what we hold.
+          Every other field on these forms already says this - RoleAutocomplete, LocationField and
+          FormTextInput all do - and this one was the exception, which is why it was the only
+          field it happened on.
+        */
+        autoComplete="off"
         /* The padding follows the mark rather than the domain, or the text would run under a
            logo that is on screen. */
         className={`${className ?? ""} ${hasClearButton ? "pr-8" : ""} ${showInputLogo ? "pl-8" : ""}`}

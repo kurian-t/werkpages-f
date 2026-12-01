@@ -53,6 +53,26 @@ interface Props {
   invalid?: boolean;
   /** When the visible label sits elsewhere, as it does inside a two-column row. */
   ariaLabel?: string;
+  /**
+   * A title was CHOSEN from the list, as opposed to typed.
+   *
+   * <p>What {@code TitleField} closes itself on: picking is the answer, so the field collapses to
+   * it the way choosing a company or a place collapses theirs.
+   *
+   * <p>Deliberately NOT reported for the "Not listed? Add ..." row. That row keeps what has been
+   * typed so far, and somebody using their own wording is usually still wording it;
+   * CompanyAutocomplete's create row stays open for the same reason. Nothing is lost either way,
+   * because the value is committed on every keystroke rather than on a pick.
+   */
+  onPicked?: (title: string) => void;
+  /**
+   * Takes the caret on mount.
+   *
+   * <p>For a picker that mounts because somebody opened the field it sits in: the press that
+   * opened it should leave them typing, not hunting for the box. Never set on an input that
+   * renders with the form, which would steal focus from the page.
+   */
+  autoFocus?: boolean;
   /** So a caller's existing test id survives the swap. */
   testId?: string;
 }
@@ -68,7 +88,7 @@ interface Props {
  * <p>Suggestions arrive already ordered by how many people use each spelling, so the most common
  * one is simply first. The count itself is not shown - the ordering carries it.
  */
-export function RoleAutocomplete({ id, value, onChange, placeholder, className, name, maxLength, invalid = false, ariaLabel, testId }: Props) {
+export function RoleAutocomplete({ id, value, onChange, placeholder, className, name, maxLength, invalid = false, ariaLabel, onPicked, autoFocus, testId }: Props) {
   const [suggestions, setSuggestions] = useState<RoleSuggestion[]>([]);
   /*
     The query the ENDPOINT confirmed it already holds, exactly.
@@ -204,6 +224,9 @@ export function RoleAutocomplete({ id, value, onChange, placeholder, className, 
     setOpen(false);
     setSuggestions([]);
     setActiveIndex(-1);
+    // Reported after the value, so a field that closes on this reads the chosen title rather than
+    // the query it was typed over.
+    onPicked?.(suggestion.title);
   };
 
   const typed = value.trim();
@@ -261,6 +284,7 @@ export function RoleAutocomplete({ id, value, onChange, placeholder, className, 
         }}
         onKeyDown={onKeyDown}
         onFocus={() => suggestions.length > 0 && setOpen(true)}
+        autoFocus={autoFocus}
         placeholder={placeholder}
         maxLength={maxLength}
         className={className}
