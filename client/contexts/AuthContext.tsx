@@ -118,9 +118,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           axios.post(`${API_BASE}/api/auth/signout`, {}).catch(() => {});
           return;
         }
-        // 502/503/504, or no response at all: the server could not answer, which says nothing
-        // about this session. Ask again.
-        if (attempt < RETRY_DELAYS_MS.length) {
+        /*
+          429 IS NOT RETRIED, and it was.
+
+          The condition below used to be "anything that is not 401/403/404", which this comment
+          already described as 502/503/504-or-no-response. A 429 fell through it and was retried
+          three times on the delays above - and because the rate limiter counts a rejected request
+          toward the same window that rejected it, each retry pushed the window out. One admin page
+          load fires nine requests; a few refreshes tipped over the limit, and the retries then kept
+          it over. The user saw every endpoint on the page 429 and stay 429.
+
+          A 429 is the server saying it already knows and to stop asking. There is nothing to learn
+          by asking again a second later, and Retry-After says so in seconds.
+        */
+        const serverCouldNotAnswer = status === undefined || status >= 500;
+        if (serverCouldNotAnswer && attempt < RETRY_DELAYS_MS.length) {
           const wait = RETRY_DELAYS_MS[attempt];
           attempt += 1;
           setTimeout(() => { if (!cancelled) validate(); }, wait);
