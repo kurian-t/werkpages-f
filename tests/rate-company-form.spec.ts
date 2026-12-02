@@ -437,7 +437,7 @@ test.describe("Rating a workplace @ci", () => {
       card meant to read as an answer. The field closes on the pick, or on a pointerdown anywhere
       outside it, which is what this does.
     */
-    await page.locator("body").click({ position: { x: 4, y: 4 } });
+    await page.mouse.click(4, 4);
     await expect(page.getByPlaceholder("e.g. Acme Corp")).toHaveCount(0);
   });
 });
