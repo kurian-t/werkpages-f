@@ -467,11 +467,15 @@ test.describe("role-aware contribution: the contributor chooses", () => {
     await page.getByRole("button", { name: /back/i }).click();
     await expect(page.getByText(/step 1 of 4/i)).toBeVisible();
 
-    // A different name, and this time somebody is listed: the question comes back. The name
-    // field has collapsed behind its pencil now that it has an answer, so it is reopened the way
-    // a person would.
+    // A different name, and this time somebody is listed: the question comes back.
+    //
+    // Typed straight into the box, with nothing to reopen first. This waited on an
+    // "edit name details" control until 2026-12-01, which never existed in either client: the
+    // name is the one field on this form that does NOT collapse behind a pencil, because
+    // ManagerIdentityFields renders First and Last as two plain inputs whenever lockName is
+    // false, which is every add-form case. The locked variant puts its lock in the slot the
+    // other fields put their edit control in, so the asymmetry is deliberate.
     await withIdentify(page, SELECTABLE_CANDIDATE);
-    await page.getByRole("button", { name: /edit name details/i }).click();
     await page.locator('input[name="firstName"]').fill("Priyanka");
     await page.getByTestId("form-next").click();
 
