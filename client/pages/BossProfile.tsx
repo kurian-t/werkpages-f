@@ -73,7 +73,7 @@ import { emptyDraft, periodLabel, positionProblem, type PositionDraft }
 import { type AddRoleTarget, type RoleChoiceScope } from "@/components/ReviewRoleChoice";
 import { roleKey, sameCompany, sameRole, compareCareerStages, isOngoingRole }
   from "@/lib/careerRoles";
- 
+  
 const RATING_CATEGORIES = [
   "Communication Style",
   "Perceived Approachability",
