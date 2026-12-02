@@ -1184,6 +1184,18 @@ export default function AddBoss() {
             status: formData.status,
             country: workLocation.country || formData.country,
             state: formData.state.trim() || null,
+            /*
+              WHERE THEY SAID THE JOB WAS, and this payload was the only one in this file that
+              left it out. The three beside it all spread it.
+
+              It matters most here, because this is the path that CREATES the employment. A role
+              somebody picks already carries its own place and the server reads it from there; a
+              role being proposed has no record, so this answer is the only one there will ever
+              be. Without it the employment was stored with no place, the rating inherited none,
+              and the contribution counted company-wide while appearing in no country, state or
+              city filter at all.
+            */
+            ...declaredPayload(workLocation),
             author: generatedName,
             overallRating:
               Object.values(ratings).reduce((a, b) => a + b, 0) / Object.values(ratings).length,

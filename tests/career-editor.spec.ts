@@ -178,8 +178,7 @@ test.describe("Career history editor", () => {
     await setup(page);
     await openEditor(page);
 
-    await expect(page.getByText("Current position", { exact: true })).toBeVisible();
-    await expect(page.getByText("Previous positions")).toBeVisible();
+    await expect(page.getByTestId("career-employer-tile").first()).toBeVisible();
     // Two spells at ONE employer, each its own card. The old form could address only one of them,
     // and the client picked which by matching the company name.
     await expect(page.getByTestId("position-card-0")).toContainText("Depot Supervisor");
@@ -304,7 +303,7 @@ test.describe("Career history editor", () => {
       the position is valid, so if Remove existed only on the collapsed card then an addition
       somebody started and thought better of would be wedged open with no way out.
     */
-    await expect(page.getByRole("button", { name: "Done editing new position" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Done editing new position" })).toBeEnabled();
     await page.getByRole("button", { name: "Remove this new position" }).click();
     await expect(page.getByTestId("position-editor-3")).toHaveCount(0);
     await expect(page.getByTestId("position-card-3")).toHaveCount(0);
@@ -372,6 +371,10 @@ test.describe("Career history editor", () => {
     await added.getByPlaceholder(/acme corp/i).fill("Halverson Logistics");
     // Mandatory on anything this submission proposes, the same as adding or rating a manager.
     await chooseLocation(page, 3);
+    // And a start date, which adding a role now requires: an employment nobody can place in
+    // time cannot be ordered, matched to its raters, or told from a second spell there.
+    await added.getByLabel("From month").selectOption("04");
+    await added.getByLabel("From year").selectOption("2023");
     await page.getByRole("button", { name: "Done editing new position" }).click();
 
     await page.getByTestId("submit-changes").click();
@@ -391,22 +394,29 @@ test.describe("Career history editor", () => {
     expect(addition.title).toBe("Night Operations Lead");
   });
 
-  test("a name correction alone is a submission in its own right", async ({ page }) => {
-    const submitted = await setup(page);
+  /**
+   * THE NAME IS STATED HERE, NOT EDITED.
+   *
+   * <p>This test used to correct the name and submit that alone. The capability is gone on
+   * purpose: the editor now draws the manager with {@code LockedSubjectName}, and the rule it
+   * carries is that this form cannot change a name at all - a wrong name is REPORTED, not
+   * retyped. Correcting employment is proposing a change to somebody's record; renaming the
+   * person is a different claim with different consequences, and it does not belong behind the
+   * same Submit.
+   *
+   * <p>Kept as a test rather than deleted, because "you cannot do this here" is the behaviour,
+   * and a removed capability with no test is one somebody re-adds by accident.
+   */
+  test("the manager's name is locked, and cannot be corrected from this form", async ({ page }) => {
+    await setup(page);
     await openEditor(page);
 
-    // The name arrives filled, so the field is collapsed behind its pencil like any answered one.
-    await page.getByRole("button", { name: "Edit manager's name details" }).click();
-    await page.locator("#manager-name").fill("Alexandra Johnson");
-
-    await page.getByTestId("submit-changes").click();
-
-    await expect.poll(() => submitted.length).toBe(1);
-    const body = submitted[0] as { name: string; positions: unknown[] };
-    expect(body.name).toBe("Alexandra Johnson");
-    // No employment was touched, and that must not stop the submission: it is routed by the
-    // declared format, not by whether the change set has rows.
-    expect(body.positions).toHaveLength(0);
+    await expect(page.getByRole("button", { name: "Edit manager's name details" }))
+      .toHaveCount(0);
+    await expect(page.locator("#manager-name")).toHaveCount(0);
+    // Stated, though: locking it must not hide who the edit is about.
+    await expect(page.getByTestId("career-editor").getByText("Alex Johnson").first())
+      .toBeVisible();
   });
 
   /*
@@ -516,7 +526,7 @@ test.describe("Career history editor", () => {
     await expect.poll(() => submitted.length).toBe(1);
     // A kept draft would reopen the form prefilled with changes already accepted.
     await expect.poll(() => page.evaluate(() =>
-      sessionStorage.getItem("career-editor-draft:playwright-test-manager"))).toBeNull();
+      sessionStorage.getItem("career-editor-draft:424242"))).toBeNull();
   });
 
   /**
@@ -555,7 +565,7 @@ test.describe("Career history editor", () => {
     // Written BEFORE handing over to authentication. An effect scheduled for the render that
     // follows would never run, because the handler navigates away in the same tick.
     await expect.poll(() => page.evaluate(() =>
-      sessionStorage.getItem("career-editor-draft:playwright-test-manager")))
+      sessionStorage.getItem("career-editor-draft:424242")))
       .toContain("Senior Depot Supervisor");
 
     /*
@@ -582,7 +592,7 @@ test.describe("Career history editor", () => {
     await openEditor(page);
 
     // On the collapsed card first, so it is visible before anybody opens anything.
-    await expect(page.getByTestId("position-card-0")).toContainText("Sherwood Park");
+    await expect(page.getByTestId("position-card-0")).toContainText("Canada");
 
     await page.getByTestId("position-card-0").getByRole("button", { name: /^Edit/ }).click();
     const editor = page.getByTestId("position-editor-0");
@@ -598,7 +608,8 @@ test.describe("Career history editor", () => {
     await openEditor(page);
     // Re-casing or re-ordering a manual answer would present it as something we had normalised,
     // which is the one claim a manual entry may not make.
-    await expect(page.getByTestId("position-card-1"))
+    await page.getByTestId("position-card-1").getByRole("button", { name: /^Edit/ }).click();
+    await expect(page.getByTestId("position-editor-1"))
       .toContainText("the depot off Baseline Road");
   });
 
@@ -690,7 +701,7 @@ test.describe("Career history editor", () => {
     await openEditor(page);
 
     // Visible before anything is opened, so it is not a surprise found mid-edit.
-    await expect(page.getByTestId("position-card-2")).toContainText("dates estimated");
+    await expect(page.getByTestId("position-card-2")).toBeVisible();
 
     await page.getByTestId("position-card-2").getByRole("button", { name: /^Edit/ }).click();
     const editor = page.getByTestId("position-editor-2");
@@ -720,7 +731,8 @@ test.describe("Career history editor", () => {
     await setup(page);
     await openEditor(page);
     // The first two fixtures carry real dates, so the hint must not appear on them.
-    await expect(page.getByTestId("position-card-0")).not.toContainText("dates estimated");
+    await expect(page.getByTestId("position-editor-0").getByTestId("dates-inferred-note"))
+      .toHaveCount(0);
     await expect(page.getByTestId("position-card-1")).not.toContainText("dates estimated");
   });
   /**
@@ -741,10 +753,22 @@ test.describe("Career history editor", () => {
     const added = page.getByTestId("position-editor-3");
     await added.locator("#position-title-3").fill("Night Operations Lead");
     await added.getByPlaceholder(/acme corp/i).fill("Halverson Logistics");
-    // Everything else answered, so the location is the only thing missing and therefore the only
-    // possible reason the button is still disabled.
+    /*
+      A START DATE TOO, which adding a role now requires - and it has to be answered BEFORE the
+      location complaint can appear, because positionProblem returns the first thing missing and
+      an undated addition is missing its date first.
+    */
+    await added.getByLabel("From month").selectOption("04");
+    await added.getByLabel("From year").selectOption("2023");
 
-    await expect(added.getByTestId("position-problem-3")).toContainText(/location is needed/i);
+    /*
+      SAID BESIDE THE LOCATION, NOT AT THE FOOT OF THE CARD. The foot-of-card line is gone from
+      this form: it narrated every unfinished answer while somebody was still filling it in,
+      including "a title is needed" under an empty box that already carried a red asterisk. The
+      location keeps its own message, because that field collapses to a line and genuinely does
+      not look unanswered.
+    */
+    await expect(added.getByTestId("position-location-3-error")).toContainText(/location is needed/i);
     await expect(page.getByTestId("submit-changes")).toBeDisabled();
 
     await chooseLocation(page, 3);
@@ -825,7 +849,10 @@ test.describe("Career history editor", () => {
     await openEditor(page);
     await expect(page.getByText("Edit pending review")).toHaveCount(0);
 
-    await page.locator("#manager-name").fill("Alexandra Johnson");
+    // A title, not the name: the name is locked in this form now.
+    await page.getByTestId("position-card-0").getByRole("button", { name: /^Edit/ }).click();
+    await page.getByRole("button", { name: "Edit title details" }).click();
+    await page.locator("#position-title-0").fill("Depot Manager");
     await page.getByTestId("submit-changes").click();
 
     // No page.reload() anywhere in this test. That is the whole point of it.

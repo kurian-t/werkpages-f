@@ -39,6 +39,16 @@ ENV VITE_POSTHOG_KEY=$VITE_POSTHOG_KEY
 ARG VITE_POSTHOG_HOST=
 ENV VITE_POSTHOG_HOST=$VITE_POSTHOG_HOST
 
+# The role-aware submission flow. Vite inlines this at BUILD time, so it is baked into the
+# bundle and cannot be changed by restarting the container: turning it on or off is a rebuild.
+#
+# The default is EMPTY, like every pair above, which means OFF. Do not default it to "true":
+# the backend answers 404 on the role-aware endpoints while ROLE_AWARE_SUBMISSION_ENABLED is
+# unset there, so a bundle that turns itself on by default 404s every submission on any build
+# that forgets to pass the arg.
+ARG VITE_ROLE_AWARE_SUBMISSION=
+ENV VITE_ROLE_AWARE_SUBMISSION=$VITE_ROLE_AWARE_SUBMISSION
+
 RUN pnpm build:client
 
 # ─────────────────────────────────────────────

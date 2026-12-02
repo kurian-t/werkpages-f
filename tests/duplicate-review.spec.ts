@@ -1,5 +1,12 @@
 import { test, expect } from "./base";
 import { scopedDraftKey } from "../client/lib/draftScope";
+
+/*
+  STEP NUMBERS: the review form is TWO steps. The work timeline moved onto the card that
+  names the role - "when did you work with them" is meaningless until it is about a particular
+  job - so the old steps 1 and 2 are both step 1 now, and the ratings are step 2. The
+  ADD-MANAGER form still has three and is not touched by this.
+*/
 import {
   MOCK_USER,
   TEST_MANAGER_ID,
@@ -8,7 +15,7 @@ import {
   MOCK_EXISTING_REVIEW,
   RATING_CATEGORIES,
   mockManagerPage,
-  advanceToDatesStep, answerLocation, dismissTitleSuggestions } from "./fixtures";
+  advanceToDatesStep, answerLocationIfAsked, dismissTitleSuggestions } from "./fixtures";
 
 const FULL_RATINGS = Object.fromEntries(RATING_CATEGORIES.map((c) => [c, 5]));
 
@@ -177,7 +184,7 @@ test.describe("Duplicate review - conflict UI after auth", () => {
     await page.getByRole("button", { name: /edit my existing review/i }).click();
 
     // Edit form for the existing review opens at step 1
-    await expect(page.getByText(/step 1 of 3/i)).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByText(/step 1 of 2/i)).toBeVisible({ timeout: 5_000 });
   });
 
   test("'Replace my existing review' submits and closes the conflict UI", async ({
@@ -313,7 +320,7 @@ test.describe("Duplicate review - conflict UI after auth", () => {
       field existed carries none, so editing one now has to answer it - the same question, asked of
       the same person, rather than an inference from their IP.
     */
-    await answerLocation(page, "edit-review");
+    await answerLocationIfAsked(page, "edit-review");
     // Advance to the dates step
     await page.getByRole("button", { name: /^next$/i }).click();
 
@@ -449,7 +456,7 @@ test.describe("Duplicate review - conflict UI after auth", () => {
     await page.getByRole("button", { name: /done editing title/i }).click();
 
     // "Add another role" opens a NEW review, so its location starts empty and is required.
-    await answerLocation(page, "review");
+    await answerLocationIfAsked(page, "review");
     await advanceToDatesStep(page);
 
     // Enter a date range that overlaps with 2021-01–2022-12

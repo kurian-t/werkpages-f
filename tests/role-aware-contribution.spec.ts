@@ -685,6 +685,51 @@ test.describe("role-aware contribution: the contributor chooses", () => {
     expect(sent[0].selectedRoleId).toBeNull();
   });
 
+  /*
+    THE PLACE REACHES THE SERVER, and this payload was the only one in AddBoss.tsx that dropped it.
+
+    The three other submissions in that file all spread `declaredPayload(workLocation)`; the
+    role-aware one sent `country` and `state` alone. Those are the OBSERVED keys - what
+    GeoUtils.stampGeo writes from a Cloudflare header - and the server reads the declared ones, so
+    the answer somebody gave on step 1 never arrived.
+
+    It matters most on this journey, the one that CREATES the employment. A job picked from the
+    record already carries its own place and the server reads it from there. A job being proposed
+    has no record, so this is the only answer there will ever be: without it the employment was
+    stored with no location, the rating inherited none, and the contribution counted company-wide
+    while appearing in no country, state or city filter at all.
+
+    Asserted on the request body rather than on the screen, because the screen was never wrong.
+    The field accepted the answer and showed it back; it simply was not sent.
+  */
+  test("the declared place reaches the server on the propose-a-job path", async ({ page }) => {
+    await mockAddBossPage(page, { loggedIn: true });
+    await withIdentify(page, NON_SELECTABLE_ONLY);
+    const sent = await captureSubmission(page, { live: false });
+    await page.goto("/add");
+    // fillStep1 picks "Waterloo, Ontario, Canada" from the suggestions, at city precision.
+    await fillStep1(page);
+
+    await page.getByRole("button", { name: /^Select job: Dispatch Lead at Halverson Logistics/i }).click();
+    await page.getByTestId("form-next").click();
+    await page.getByLabel("From month").selectOption("02");
+    await page.getByLabel("From year").selectOption("2022");
+    await page.getByRole("checkbox", { name: /^current$/i }).check();
+    await page.getByTestId("form-next").click();
+    await rateAllFiveStars(page);
+    await attestFirstHandExperience(page);
+    await page.getByRole("button", { name: /submit/i }).click();
+
+    await expect.poll(() => sent.length).toBeGreaterThan(0);
+    expect(sent[0].declaredCountry).toBe("Canada");
+    expect(sent[0].declaredState).toBe("Ontario");
+    expect(sent[0].declaredCity).toBe("Waterloo");
+    expect(sent[0].declaredPrecision).toBe("city");
+    // A place taken from the suggestions is a corpus answer, not one somebody typed. Storing it as
+    // manual would dress an uncorroborated string up as a confirmed location.
+    expect(sent[0].declaredSource).toBe("corpus");
+  });
+
   test("an employment with no canonical record routes into the missing-job path", async ({ page }) => {
     await mockAddBossPage(page, { loggedIn: true });
     await withIdentify(page, NON_SELECTABLE_ONLY);

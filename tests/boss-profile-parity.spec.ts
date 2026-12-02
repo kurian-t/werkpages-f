@@ -1,5 +1,5 @@
 import { test, expect } from "./base";
-import { TEST_MANAGER_ID, MOCK_MANAGER, MOCK_USER, mockManagerPage } from "./fixtures";
+import { TEST_MANAGER_ID, MOCK_MANAGER, MOCK_USER, mockManagerPage, chooseRoleFromMenu } from "./fixtures";
 
 /**
  * Behaviour that had drifted from the Werkpages manager profile.
@@ -78,6 +78,8 @@ test.describe("Opening the review form", () => {
     await mockManagerPage(page, { manager: RETURNED, loggedIn: true, user: CONTRIBUTOR });
     await page.goto(`/manager/${TEST_MANAGER_ID}`);
     await page.getByRole("button", { name: /write a review/i }).first().click();
+    // The button opens a MENU of roles now; the form opens on the one chosen.
+    await chooseRoleFromMenu(page);
 
     await expect(page.getByText("Director", { exact: false }).first())
       .toBeVisible({ timeout: 10_000 });
@@ -92,6 +94,8 @@ test.describe("Opening the review form", () => {
     await mockManagerPage(page, { manager: RETURNED, loggedIn: true, user: CONTRIBUTOR });
     await page.goto(`/manager/${TEST_MANAGER_ID}`);
     await page.getByRole("button", { name: /write a review/i }).first().click();
+    // The button opens a MENU of roles now; the form opens on the one chosen.
+    await chooseRoleFromMenu(page);
 
     const selector = page.getByLabel("Which role are you reviewing?");
     await expect(selector).toBeVisible({ timeout: 10_000 });
@@ -104,6 +108,8 @@ test.describe("Opening the review form", () => {
     await mockManagerPage(page, { loggedIn: true, user: CONTRIBUTOR });
     await page.goto(`/manager/${TEST_MANAGER_ID}`);
     await page.getByRole("button", { name: /write a review/i }).first().click();
+    // The button opens a MENU of roles now; the form opens on the one chosen.
+    await chooseRoleFromMenu(page);
 
     // The form opens on step 1, "Write a Review"; the ratings are the last step.
     await expect(page.getByRole("heading", { name: /write a review/i })).toBeVisible({ timeout: 10_000 });
@@ -114,6 +120,8 @@ test.describe("Opening the review form", () => {
     await mockManagerPage(page, { manager: RETURNED, loggedIn: true, user: CONTRIBUTOR });
     await page.goto(`/manager/${TEST_MANAGER_ID}`);
     await page.getByRole("button", { name: /write a review/i }).first().click();
+    // The button opens a MENU of roles now; the form opens on the one chosen.
+    await chooseRoleFromMenu(page);
 
     const selector = page.getByLabel("Which role are you reviewing?");
     await expect(selector).toBeVisible({ timeout: 10_000 });

@@ -54,6 +54,163 @@ import { useCompanySelection } from "@/hooks/useCompanySelection";
 import axios from "axios";
 import { rankCompanyMatches } from "@/lib/companyMatch";
 
+/**
+ * WHAT THE AUTOMATED PASS MADE OF A MANAGER, wherever that manager is shown.
+ *
+ * <p>One component rather than a copy per tab. The pending queue and the live profiles ask the
+ * same question about the same record - what did it conclude, how sure was it, what did it
+ * look at - and two copies would answer it differently within a month.
+ *
+ * <p>IT IS ADVICE AND IT SAYS SO. Nothing here changed the row, and the wording never calls any
+ * of it verification: nothing reachable by that pass can establish that a person exists or holds
+ * the job claimed, because the sites that could are excluded by their own terms.
+ *
+ * <p>Shown on a LIVE profile too, and that is the point of keeping the record: the audit is
+ * append-only, so this is the verdict as it stood when it was made, readable long after the
+ * manager was approved.
+ */
+function AutoReviewNote({ m }: { m: any }) {
+  if (!m?.autoReviewVerdict) return null;
+  return (
+      <div
+        data-testid="auto-review-note"
+        className="mb-4 rounded-lg border border-border bg-muted/30 p-3"
+      >
+        <div className="mb-1.5 flex items-center gap-2">
+          <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+            m.autoReviewVerdict === "approve"
+              ? "bg-emerald-100 text-emerald-800"
+              : ["gated", "junk"].includes(m.autoReviewVerdict)
+                ? "bg-red-100 text-red-800"
+                : "bg-amber-100 text-amber-800"
+          }`}>
+            {{
+              approve:   "AI: looks fine",
+              hold:      "AI: unsure",
+              duplicate: "AI: may be a duplicate",
+              junk:      "AI: looks like junk",
+              gated:     "AI: refused to judge",
+              error:     "AI: could not judge",
+            }[m.autoReviewVerdict as string] ?? "AI reviewed"}
+          </span>
+          {m.autoReviewConfidence && (
+            <span className="text-[11px] text-muted-foreground">
+              {m.autoReviewConfidence} confidence
+            </span>
+          )}
+        </div>
+
+        {m.autoReviewGate && (
+          <p className="text-xs text-foreground">
+            Stopped by a rule before it was judged:{" "}
+            <code className="text-[11px]">{m.autoReviewGate}</code>
+          </p>
+        )}
+        {m.autoReviewReason && (
+          <p className="text-xs text-foreground">{m.autoReviewReason}</p>
+        )}
+
+        {/*
+          WHAT IT WOULD CHANGE, never what it changed. A proposed correction is
+          the reason this row is here rather than published: the pass approves
+          only what it would leave alone, so a suggestion always means a person
+          decides. Shown with the current value beside it so the judgement can be
+          made without opening anything.
+        */}
+        {m.autoReviewCorrections
+          && Object.keys(m.autoReviewCorrections).length > 0 && (
+          <div data-testid="auto-review-corrections" className="mt-2">
+            <p className="text-[11px] font-semibold text-muted-foreground">
+              It would change
+            </p>
+            <ul className="mt-0.5 space-y-0.5">
+              {Object.entries(m.autoReviewCorrections).map(
+                ([field, change]: [string, any]) => (
+                <li key={field} className="text-xs text-foreground">
+                  <span className="text-muted-foreground">{field}:</span>{" "}
+                  <span className="line-through text-muted-foreground">{change?.from}</span>
+                  {" \u2192 "}
+                  <strong>{change?.to}</strong>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Not applied. Use Edit above to accept any of it.
+            </p>
+          </div>
+        )}
+
+        {/*
+          MARKED, NOT REJECTED, and the card says so. Rejecting debits the
+          submitter's confidence, which holds their next submission, so a machine
+          must not do it: the press is yours and Reject is already below.
+        */}
+        {m.autoReviewVerdict === "junk" && (
+          <p className="mt-1 text-[11px] font-medium text-red-700">
+            Nothing was done about this. Reject it below if you agree.
+          </p>
+        )}
+
+        {/*
+          WHAT IT LOOKED AT, and the pages themselves.
+
+          A correction nobody can check the sources for is a correction nobody
+          should accept, so the evidence sits beside the suggestion rather than
+          in a log. The pages are the ones the search tool actually returned,
+          collected from the response, so a page the model never saw cannot
+          appear here.
+
+          "Found nothing" is shown as plainly as a hit. Most managers appear
+          nowhere public and the sites that would list them are excluded by
+          their own terms, so an empty search says nothing about the submission
+          and must not read as though it did.
+        */}
+        {m.autoReviewEvidence && (
+          <div data-testid="auto-review-evidence" className="mt-2">
+            {m.autoReviewEvidence.corroboration && (
+              <p className="text-xs text-foreground">
+                <span className="text-muted-foreground">Looked it up: </span>
+                {m.autoReviewEvidence.corroboration}
+              </p>
+            )}
+            {Array.isArray(m.autoReviewEvidence.pages)
+              && m.autoReviewEvidence.pages.length > 0 && (
+              <ul className="mt-1 space-y-0.5">
+                {m.autoReviewEvidence.pages.map((p: any, i: number) => (
+                  <li key={i} className="truncate text-[11px]">
+                    {p?.url ? (
+                      <a href={p.url} target="_blank" rel="noopener noreferrer"
+                         className="text-primary hover:underline">
+                        {p.title || p.url}
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        search failed: {p?.error}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {Array.isArray(m.autoReviewEvidence.pages)
+              && m.autoReviewEvidence.pages.length === 0 && (
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Nothing public found. That is normal and says nothing against the
+                submission.
+              </p>
+            )}
+          </div>
+        )}
+
+        {m.autoReviewModel && (
+          <p className="mt-1.5 text-[10px] text-muted-foreground">
+            {m.autoReviewModel}. A plausibility check, not verification.
+          </p>
+        )}
+      </div>
+  );
+}
+
 export default function Admin() {
   const navigate = useNavigate();
   const { user } = useAuth();
@@ -146,6 +303,21 @@ export default function Admin() {
   const [selectedUserId, setSelectedUserId] = useState("");
   const [banReason, setBanReason] = useState("");
   const [isBanning, setIsBanning] = useState(false);
+
+  /*
+    MERGING FROM THE QUEUE, WITHOUT LEAVING IT.
+
+    Deciding a pending manager that already exists meant switching to the merge tab, searching for
+    the live profile by hand, merging, and navigating back to find your place again. The queue now
+    carries its own candidates, so the whole decision happens on the card.
+
+    Its own state rather than the merge tab's: that tab holds a search, a chosen survivor and a
+    preview, none of which apply here, and sharing them would make two screens fight over one
+    selection. This holds only the pair awaiting confirmation.
+  */
+  const [inlineMerge, setInlineMerge] =
+    useState<{ pendingId: number; pendingName: string; keepId: number; keepName: string } | null>(null);
+  const [inlineMerging, setInlineMerging] = useState(false);
 
   // Merge state
   const [mergeSearch, setMergeSearch] = useState("");
@@ -761,6 +933,33 @@ export default function Admin() {
       toast.error("Failed to unban user.");
     }
     setConfirmAction(null);
+  };
+
+  /**
+   * Merge a pending manager into the live profile it duplicates, from the queue.
+   *
+   * <p>The SURVIVOR is the live row and the pending row is absorbed, never the other way round:
+   * the live one carries the ratings, the slug people reach it by, and whatever history it has.
+   *
+   * <p>Nothing is thrown away. The merge moves the absorbed row's ratings onto the survivor and
+   * marks it rejected with `merged_into` set, which matters because a pending manager somebody
+   * ADDED carries their rating, held until approval. Rejecting such a row outright would destroy
+   * a real contribution; merging keeps it and attaches it to the right person.
+   */
+  const handleInlineMerge = async () => {
+    if (!inlineMerge) return;
+    setInlineMerging(true);
+    try {
+      await axios.post(
+        `${API_BASE}/api/admin/managers/${inlineMerge.keepId}/merge/${inlineMerge.pendingId}`);
+      toast.success(`Merged "${inlineMerge.pendingName}" into "${inlineMerge.keepName}".`);
+      setInlineMerge(null);
+      await fetchPendingManagers();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error ?? "Merge failed.");
+    } finally {
+      setInlineMerging(false);
+    }
   };
 
   const handleMergeSearch = async (query: string) => {
@@ -1490,6 +1689,130 @@ export default function Admin() {
                       </div>
                     </div>
 
+                    <AutoReviewNote m={manager} />
+
+                    {/*
+                      THIS MAY ALREADY EXIST, SAID ON THE ROW IT IS ABOUT.
+
+                      The decision and the evidence for it are now on the same screen: who the
+                      live profile is, how far its name is from this one, how many ratings it
+                      carries, a link that opens it without losing your place in the queue, and
+                      the merge itself.
+
+                      IT OFFERS, IT NEVER DECIDES. A candidate is a reason to look, not a verdict,
+                      and the Approve button below is untouched: a genuinely different person with
+                      the same name at the same employer is approved in one press, as before.
+                    */}
+                    {Array.isArray((manager as any).duplicateCandidates)
+                      && (manager as any).duplicateCandidates.length > 0 && (
+                      <div
+                        data-testid="pending-duplicate-candidates"
+                        className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:bg-amber-950/20"
+                      >
+                        <p className="mb-2 text-xs font-semibold text-amber-900 dark:text-amber-300">
+                          This may already exist
+                        </p>
+                        <div className="space-y-2">
+                          {(manager as any).duplicateCandidates.map((c: any) => (
+                            <div
+                              key={c.id}
+                              data-testid="duplicate-candidate"
+                              className="rounded-md border border-border bg-background p-2.5"
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-sm font-semibold text-foreground">{c.name}</p>
+                                  <p className="truncate text-xs text-muted-foreground">
+                                    {[c.title, c.company].filter(Boolean).join(" at ")}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground">
+                                    {[c.city, c.state, c.country].filter(Boolean).join(", ") || "No location set"}
+                                  </p>
+                                  <p className="mt-0.5 text-xs text-muted-foreground">
+                                    {c.reviewsCount} rating{c.reviewsCount === 1 ? "" : "s"}
+                                    {" · "}
+                                    {/* Said plainly, because "similar" and "identical" are a
+                                        different decision and the distance is already known. */}
+                                    {c.nameDistance === 0 ? "same spelling" : `${c.nameDistance} character${c.nameDistance === 1 ? "" : "s"} different`}
+                                    {c.approvalStatus === "ghost" ? " · auto-created" : ""}
+                                  </p>
+                                </div>
+                                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                                  {/*
+                                    A NEW TAB, deliberately. Opening it in place would lose the
+                                    queue, which is the navigation this whole block exists to
+                                    remove.
+                                  */}
+                                  <a
+                                    href={`/manager/${c.slug || c.id}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    data-testid="duplicate-candidate-open"
+                                    className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent/10"
+                                  >
+                                    Open profile
+                                  </a>
+                                  <button
+                                    type="button"
+                                    data-testid="duplicate-candidate-merge"
+                                    onClick={() => setInlineMerge({
+                                      pendingId: manager.id,
+                                      pendingName: manager.name,
+                                      keepId: c.id,
+                                      keepName: c.name,
+                                    })}
+                                    className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent/10"
+                                  >
+                                    <GitMerge size={12} aria-hidden="true" />
+                                    Merge into this
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/*
+                                CONFIRMED HERE, not in a modal over the page. A merge is hard to
+                                undo, so it is confirmed; it is confirmed on the row so that the
+                                thing being confirmed is still on screen while you read it.
+                              */}
+                              {inlineMerge
+                                && inlineMerge.pendingId === manager.id
+                                && inlineMerge.keepId === c.id && (
+                                <div
+                                  data-testid="duplicate-candidate-confirm"
+                                  className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 dark:bg-amber-950/20"
+                                >
+                                  <p className="text-xs text-amber-900 dark:text-amber-300">
+                                    Move this submission's ratings onto <strong>{c.name}</strong> and
+                                    close it as a duplicate. The submission is kept and marked
+                                    merged, not deleted.
+                                  </p>
+                                  <div className="mt-2 flex gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleInlineMerge()}
+                                      disabled={inlineMerging}
+                                      data-testid="duplicate-candidate-merge-confirm"
+                                      className="rounded-md bg-[#2e0562] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2e0562]/90 disabled:opacity-50"
+                                    >
+                                      {inlineMerging ? "Merging..." : "Merge"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setInlineMerge(null)}
+                                      disabled={inlineMerging}
+                                      className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent/10 disabled:opacity-50"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex gap-3">
                       <button
                         onClick={() => setConfirmAction({ type: "approve-manager", id: String(manager.id), label: manager.name })}
@@ -1802,6 +2125,10 @@ export default function Admin() {
                         </span>
                       </div>
                     </div>
+                    {/* The verdict stays readable after publication: that is the whole
+                        reason the audit is append-only. Same component as the queue. */}
+                    <AutoReviewNote m={manager} />
+
                     <div className="flex gap-3 mt-4">
                       <Link
                         to={`/manager/${manager.id}`}

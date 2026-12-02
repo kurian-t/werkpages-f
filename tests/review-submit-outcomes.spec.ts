@@ -1,4 +1,11 @@
 import { test, expect } from "./base";
+
+/*
+  STEP NUMBERS: the review form is TWO steps. The work timeline moved onto the card that
+  names the role - "when did you work with them" is meaningless until it is about a particular
+  job - so the old steps 1 and 2 are both step 1 now, and the ratings are step 2. The
+  ADD-MANAGER form still has three and is not touched by this.
+*/
 import {
   TEST_MANAGER_ID,
   MOCK_MANAGER,
@@ -33,7 +40,7 @@ async function fillToSubmit(page: any) {
   await advanceToDatesStep(page);
   await fillDatesAndAdvance(page, { fromMonth: "01", fromYear: "2023" });
   await rateAllFiveStars(page);
-  await expect(page.getByText(/step 3 of 3/i)).toBeVisible();
+  await expect(page.getByText(/step 2 of 2/i)).toBeVisible();
   // The first-hand-experience attestation gates Submit. It is the one thing on this step that has
   // to be a deliberate act, so nothing here can reach the server without it.
   await page.locator('input[name="attestation"]').check();
@@ -85,7 +92,7 @@ test.describe("When the server refuses a review", () => {
 
     // Back on the ratings step, where the title lives and the message renders. Setting the error
     // without moving left a greyed-out Submit and the explanation on an unseen screen.
-    await expect(page.getByText(/step 1 of 3/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/step 1 of 2/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/already submitted a review for this role/i)).toBeVisible();
     await expect(page.getByText(/change the title/i)).toBeVisible();
   });
@@ -126,7 +133,7 @@ test.describe("When the server refuses a review", () => {
 
     await page.getByRole("button", { name: /submit|post/i }).first().click();
 
-    await expect(page.getByText(/step 2 of 3/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/step 1 of 2/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/cannot be in the future/i)).toBeVisible();
   });
 
@@ -137,7 +144,7 @@ test.describe("When the server refuses a review", () => {
 
     await page.getByRole("button", { name: /submit|post/i }).first().click();
 
-    await expect(page.getByText(/step 1 of 3/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/step 1 of 2/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(/that title is too long/i)).toBeVisible();
   });
 
@@ -179,7 +186,7 @@ test.describe("When the server refuses a review", () => {
     await page.getByRole("button", { name: /submit|post/i }).first().click();
     await expect(page.getByText(/failed to submit review/i)).toBeVisible({ timeout: 10_000 });
 
-    await expect(page.getByText(/step 3 of 3/i)).toBeVisible();
+    await expect(page.getByText(/step 2 of 2/i)).toBeVisible();
     await expect(page.locator('input[name="attestation"]')).toBeChecked();
   });
 });

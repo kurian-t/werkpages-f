@@ -249,15 +249,27 @@ export function PositionEditor({
             <Trash2 size={13} aria-hidden="true" /> Remove
           </button>
         )}
+        {/*
+          DONE EDITING ALWAYS WORKS, like the chevron beside it.
+
+          It was disabled while the position had a problem, which made it the same dead control
+          the fold used to be: "Add a different role at ..." creates a card with no title yet, so
+          it was born unfinished and the only way out was Remove, which throws the work away
+          rather than setting it aside.
+
+          Putting a card away is not claiming it is finished. The folded card says "Incomplete,
+          click to edit and complete", Submit refuses and outlines the missing fields, and that
+          is where the refusal belongs - on the control that actually submits, where there is
+          something to point at.
+        */}
         <button
           type="button"
           onClick={onClose}
-          disabled={Boolean(problem)}
           /* Named apart from the "Done editing title" that belongs to a field INSIDE this
              card. Two controls reading simply "Done editing" is ambiguous to a screen
              reader and to anybody automating the form. */
           aria-label={isNew ? "Done editing new position" : "Done editing this position"}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-40"
+          className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary hover:bg-primary/10"
         >
           <Check size={13} aria-hidden="true" /> Done editing
         </button>

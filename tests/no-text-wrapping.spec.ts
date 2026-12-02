@@ -77,10 +77,10 @@ test.describe("No text wrapping on mobile (375px)", () => {
     // Need loggedIn=true so hasContributed=true and reviews are visible (not locked)
     await mockManagerPage(page, { loggedIn: true });
     await page.route(
-      new RegExp(`/api/managers/playwright-test-manager/reviews`),
+      new RegExp(`/api/managers/424242/reviews`),
       (route) => route.fulfill({ json: { data: [{ ...MOCK_MY_REVIEW, verified: true }] } })
     );
-    await page.goto(`/manager/playwright-test-manager`);
+    await page.goto(`/manager/424242`);
 
     /*
       BY TEST ID, because the badge is no longer a span with a title attribute.

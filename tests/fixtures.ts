@@ -2,7 +2,26 @@ import { Page, expect } from "@playwright/test";
 
 // ─── IDs ─────────────────────────────────────────────────────────────────────
 
-export const TEST_MANAGER_ID = "playwright-test-manager";
+/*
+  A NUMERIC ID, BECAUSE A MANAGER ID IS A NUMBER.
+
+  This was "playwright-test-manager", and that one string silently switched off the whole
+  role-picker half of the review form in every spec that used it. BossProfile reads the employments
+  the form offers with
+
+      const id = manager?.id == null ? null : Number(manager.id);
+      if (!id || Number.isNaN(id)) return;
+
+  which is correct for production and NaN for a word. So GET /api/managers/:id/employments was
+  never requested, the picker had no roles to offer, and step 1 showed only "Add a role at another
+  employer" with Next disabled and no date fields anywhere - because the period lives inside the
+  chosen role. 74 specs then waited thirty seconds for "From month" on a form that was behaving
+  exactly as designed.
+
+  Nothing reads this as a word: it is a path segment and the subject of route patterns, so a number
+  serves both and is what the product actually passes.
+*/
+export const TEST_MANAGER_ID = "424242";
 export const TEST_PENDING_MANAGER_ID = "pending-manager-1";
 
 // ─── Mock users ──────────────────────────────────────────────────────────────
@@ -316,6 +335,20 @@ export async function mockManagerPage(
     loggedIn?: boolean;
     hasContributed?: boolean;
     user?: typeof MOCK_USER;
+    /**
+     * The roles the review form offers, from GET /api/managers/:id/employments.
+     *
+     * <p>Defaults to ONE recorded, rateable role matching the manager, because that is the
+     * ordinary profile: somebody with a job we hold a record of. Nothing mocked this endpoint, so
+     * it fell through the vite proxy to whatever backend was running and came back empty - which
+     * left the review form offering only "Add a role at another employer", with Next disabled and
+     * no date fields on screen at all. Every walk through the form then timed out, which is where
+     * most of the suite's red came from.
+     *
+     * <p>Pass `[]` for a profile with no recorded role, which is the add-a-role path and a real
+     * case: a search-created manager has no career_history row behind them.
+     */
+    employments?: any[];
   } = {}
 ) {
   /*
@@ -334,6 +367,20 @@ export async function mockManagerPage(
     loggedIn = false,
     hasContributed = true,
     user = MOCK_USER,
+    employments: roleEmployments = [{
+      roleId: 9101,
+      companyId: 501,
+      company: manager.company,
+      title: manager.title,
+      state: "accepted",
+      periodKnown: true,
+      startDate: "2023-01-01",
+      endDate: null,
+      selectable: true,
+      declaredCountry: null,
+      declaredState: null,
+      declaredCity: null,
+    }],
   } = opts;
 
   await page.route("**/api/auth/me", (route) => {
@@ -343,6 +390,21 @@ export async function mockManagerPage(
       route.fulfill({ status: 401, json: { error: "Unauthorized" } });
     }
   });
+
+  /*
+    THE ROLES THE FORM ASKS ABOUT, before the manager payload itself.
+
+    The path is `selectable-employments`, which is what fetchManagerEmployments actually calls -
+    not `employments`. Registered as its own route because `/api/managers/:id` is matched with a
+    `$` anchor and would not catch it anyway.
+
+    Shape per the Employment type: roleId and companyId are real ids, `selectable` is true exactly
+    when roleId is non-null, and `state: "accepted"` is what lets a rating against it publish at
+    once. A 404 here would mean the SERVER's flag is off, which the client reads as "this flow does
+    not exist" rather than as a failure, so returning one would quietly test the legacy path.
+  */
+  await page.route(new RegExp(`/api/managers/${manager.id}/selectable-employments`), (route) =>
+    route.fulfill({ json: { managerId: manager.id, employments: roleEmployments } }));
 
   await page.route(
     new RegExp(`/api/managers/${manager.id}$`),
@@ -853,8 +915,26 @@ export async function mockTurnstile(page: Page) {
  * Clicks all 5-star buttons on the ratings step (one per category, 10 total).
  */
 export async function rateAllFiveStars(page: Page) {
-  const fiveStarButtons = page.getByRole("button", { name: "Rate 5 stars" });
+  /*
+    MATCHED ON "5 stars", NOT ON THE WHOLE LABEL.
+
+    The review forms used to draw their own star control, whose buttons were named "Rate 5
+    stars". They now use the shared RatingRow, and its control names each button after the
+    question it answers: "Communication Style: 5 stars". The old exact match therefore found
+    nothing, clicked nothing, and returned without complaint - so every spec that submits a
+    review walked to the end with no ratings and timed out on a permanently disabled Submit.
+
+    That is the same silent-no-op failure the step helpers below carry a warning about, which is
+    why this now ASSERTS that it found rows to click. A fixture that quietly does nothing costs
+    more to diagnose than one that fails.
+  */
+  const fiveStarButtons = page.getByRole("button", { name: /5 stars$/ });
   const count = await fiveStarButtons.count();
+  if (count === 0) {
+    throw new Error(
+      "rateAllFiveStars found no star controls. The form may not be on the ratings step, or the "
+      + "control's accessible name has changed again.");
+  }
   for (let i = 0; i < count; i++) {
     await fiveStarButtons.nth(i).click();
   }
@@ -872,35 +952,93 @@ export async function attestFirstHandExperience(page: Page) {
  * Opens the new review form - uses .first() because there are two "Write a Review"
  * buttons on the page (header action button + bottom CTA).
  */
-export async function clickWriteAReview(page: Page) {
+/**
+ * Takes the menu of roles that pressing Write a Review opens, so the form actually opens.
+ *
+ * <p>Exported because several specs press that button themselves and then expect the form. The
+ * product now puts a step in between, and they have to take it the way a person does.
+ *
+ * <p>Does nothing when no menu appeared, which is the profile with no recorded role: there the
+ * button opens the form directly, because there is nothing to choose between.
+ */
+export async function chooseRoleFromMenu(
+  page: Page,
+  opts: { role?: string | RegExp } = {},
+) {
+  /*
+    THE MENU OF ROLES COMES FIRST, when there are roles to list.
+
+    Pressing Write a Review opens the form only for a manager with no recorded role. With roles, it
+    opens a MENU of them - "Engineering Manager, Acme Corp · January 2023 - current" and
+    "A role that isn't listed" - and choosing one opens the form on that role. That is the point of
+    the redesign: a role we already hold is stated rather than asked about, so the form is entered
+    through the role instead of asking which one afterwards.
+
+    Chosen by TITLE rather than by position, because a menu row's name is composed of the title,
+    the employer and the period, and a positional pick would silently follow whatever the mock
+    happens to list first. Falls back to the unlisted row, which is the right answer for a manager
+    whose roles are all already rated.
+
+    Skipped entirely when no menu appeared, which is the no-recorded-role profile.
+  */
+  const unlisted = page.getByRole("button", { name: /a role that isn't listed/i });
+  if (await unlisted.count()) {
+    const wanted = page
+      .getByRole("button", { name: opts.role ?? new RegExp(`^${MOCK_MANAGER.title}`, "i") })
+      .first();
+    await ((await wanted.count()) ? wanted : unlisted.first()).click();
+  }
+}
+
+export async function clickWriteAReview(
+  page: Page,
+  opts: { role?: string | RegExp } = {},
+) {
   await page
     .getByRole("button", { name: /write a review/i })
     .first()
     .click();
 
-  /*
-    Answer the location as soon as the form opens.
+  await chooseRoleFromMenu(page, opts);
 
-    The review's first step now REQUIRES it, and it is no longer prefilled from the reader's IP
-    address - an IP says where the browser is tonight, not where the work happened. Doing it here
-    rather than in each spec means a walk through this form cannot forget a question the form asks,
-    the same way a person could not.
+  /*
+    Answer the location IF THIS FORM STILL ASKS, which now depends on the answer before it.
+
+    The review form asks where the work happened only when no recorded role is chosen. Pick a role
+    we already hold and the place comes off that role - the record knows, so the form does not ask,
+    and asking twice would invite two answers to one question. The control then does not exist, and
+    a walk that insisted on it hung for thirty seconds on a form that was behaving correctly.
+
+    Measured: 98 of 144 failures in the WerkPages suite were this one line waiting for
+    `edit location details` on a form that had nothing to edit.
+
+    Still unconditional about the SUGGESTION ROUTE, so a spec that goes on to add a role cannot
+    forget to mock it.
 
     Specs that are specifically ABOUT the location requirement drive the field themselves and do
     not use this opener.
   */
-  await answerLocation(page, "review");
+  await answerLocationIfAsked(page, "review");
 }
 
 // ─── Review form step navigation ──────────────────────────────────────────────
 
 /*
-  The review form is three steps, in this order:
+  The review form is TWO steps, in this order:
 
-    1. "Manager information"  - the role and company this particular review is about
-    2. "Work timeline"        - worked from / worked until
-    3. "Rate your experience" - the ten star categories, the identity card, and the
+    1. "Manager information"  - which role this review is about, where the work happened, and
+                                WHEN the reader worked with the manager
+    2. "Rate your experience" - the ten star categories, the identity card, and the
                                 first-hand-experience attestation
+
+  It was three. The work timeline had a screen to itself, carrying no name, no employer and no
+  job title, so it asked "when did you work with them" about nobody. It now sits on the card that
+  names the role, which is where the question belongs.
+
+  THE HELPERS BELOW STILL READ AS THREE STEPS TO THEIR CALLERS, deliberately: ten specs walk this
+  form on their way somewhere else, and the sequence advanceToDatesStep -> fillDatesAndAdvance
+  still describes what a person does - reach the question, answer it, go on. What changed is that
+  the first of those no longer clicks anything.
 
   The stars used to be on step 1. They were moved to the last step deliberately, so that nobody is
   asked for ten ratings before being shown what the form is for.
@@ -916,9 +1054,9 @@ export async function clickWriteAReview(page: Page) {
 */
 
 /** Clicks Next and waits until the requested step is actually the one on screen. */
-async function clickNextTo(page: Page, step: 2 | 3) {
+async function clickNextTo(page: Page, step: 1 | 2) {
   await page.getByRole("button", { name: /^next$/i }).click();
-  await expect(page.getByText(new RegExp(`step ${step} of 3`, "i"))).toBeVisible();
+  await expect(page.getByText(new RegExp(`step ${step} of 2`, "i"))).toBeVisible();
 }
 
 /**
@@ -929,14 +1067,30 @@ async function clickNextTo(page: Page, step: 2 | 3) {
  */
 export async function advanceToDatesStep(page: Page) {
   /*
-    The review's details step now REQUIRES a location before it will advance.
+    NOTHING TO CLICK ANY MORE: the dates are on this step.
 
-    The field always carried a required asterisk and was never enforced, which went unnoticed
-    because it arrived prefilled from the reader's IP address. That prefill was removed - an IP says
-    where the browser is tonight, not where the work happened - so every walk through this form has
-    to answer the question the way a person would.
+    It used to advance to a screen of its own. Kept as a call rather than deleted from ten specs
+    because the sequence still reads the way the form is used, and ASSERTING rather than returning
+    silently: a helper that quietly does nothing is how the suite once walked to the end of this
+    form with no ratings entered and every submit timing out. If the steps move again, this fails
+    here, once, instead of somewhere unrelated.
   */
-  await clickNextTo(page, 2);
+  await expect(page.getByText(/step 1 of 2/i)).toBeVisible();
+  /*
+    CHOOSE THE ROLE FIRST, because the dates belong to it.
+
+    Step 1 now asks which role the opinion is about, and the period sits inside the chosen role's
+    card - which is where the question belongs, since "when did you work with them" is meaningless
+    until it is about a particular job. So there are no date fields on screen until a role is
+    picked, and a walk that reached straight for "From month" waited thirty seconds for a form
+    that was behaving correctly.
+
+    Skipped when something has already answered it: the menu on the profile opens the form on the
+    role that was pressed, and clicking a second time would unpick it.
+  */
+  const role = page.getByRole("radio", { name: /^Select role:/ }).first();
+  if (await role.count()) await role.click();
+  await expect(page.getByLabel("From month")).toBeVisible();
 }
 
 export type ReviewDates = {
@@ -960,7 +1114,7 @@ export async function fillDatesAndAdvance(page: Page, opts: ReviewDates = {}) {
   } else {
     await page.getByRole("checkbox", { name: /current/i }).check();
   }
-  await clickNextTo(page, 3);
+  await clickNextTo(page, 2);
 }
 
 /**
@@ -1131,6 +1285,36 @@ export async function pickLocation(page: Page, label: RegExp = /edit location de
   await page.getByRole("option", { name: /Waterloo, Ontario, Canada/ }).first().click();
 }
 
+/** The one corpus suggestion every location walk picks, mocked so no spec can forget to. */
+export async function routeLocationSuggestions(page: Page) {
+  await page.route("**/api/company-locations/suggest**", (r: any) =>
+    r.fulfill({ json: [{
+      kind: "corpus", label: "Toronto, Ontario, Canada", precision: "city",
+      country: "Canada", state: "Ontario", city: "Toronto",
+    }] }));
+}
+
+/**
+ * Answers the location question when the form asks it, and does nothing when it does not.
+ *
+ * <p>Whether the review form asks depends on the answer before it: choosing a role we already hold
+ * takes the place off that role, so there is no question and no control. Adding a role asks,
+ * because there is no record to read.
+ *
+ * <p><b>Waits for the form to be open before deciding.</b> Probing for a control while step 1 is
+ * still rendering reads "absent" from a form that does ask, which would be a silent no-op - and a
+ * silently skipped answer is how this suite once walked to Submit with a required field empty.
+ *
+ * <p>Deliberately NOT used by specs that are about the location requirement itself: those must
+ * fail when the control is missing rather than shrug.
+ */
+export async function answerLocationIfAsked(page: Page, idPrefix = "rating") {
+  await routeLocationSuggestions(page);
+  await expect(page.getByText(/step 1 of 2/i)).toBeVisible();
+  if (await page.getByRole("button", { name: /edit location details/i }).count() === 0) return;
+  await answerLocation(page, idPrefix);
+}
+
 /**
  * Answers the location question on a contribution form.
  *
@@ -1143,12 +1327,7 @@ export async function pickLocation(page: Page, label: RegExp = /edit location de
  * endpoint so a caller cannot forget to.
  */
 export async function answerLocation(page: Page, idPrefix = "rating") {
-  await page.route("**/api/company-locations/suggest**", (r: any) =>
-    r.fulfill({ json: [{
-      kind: "corpus", label: "Toronto, Ontario, Canada", precision: "city",
-      country: "Canada", state: "Ontario", city: "Toronto",
-    }] }));
-
+  await routeLocationSuggestions(page);
   await page.getByRole("button", { name: /edit location details/i }).first().click();
   await page.getByPlaceholder("City, province, or the workplace itself").first().fill("Toronto");
   await page.getByText("Toronto, Ontario, Canada").first().click();

@@ -1,4 +1,11 @@
 import { test, expect } from "./base";
+
+/*
+  STEP NUMBERS: the review form is TWO steps. The work timeline moved onto the card that
+  names the role - "when did you work with them" is meaningless until it is about a particular
+  job - so the old steps 1 and 2 are both step 1 now, and the ratings are step 2. The
+  ADD-MANAGER form still has three and is not touched by this.
+*/
 import {
   TEST_MANAGER_ID,
   MOCK_EXISTING_REVIEW,
@@ -206,11 +213,11 @@ test.describe("Editing a review opens with what it already says", () => {
     */
     await openEditYourReview(page);
     await page.getByRole("button", { name: /^next$/i }).click();
-    await expect(page.getByText(/step 2 of 3/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/step 2 of 2/i)).toBeVisible({ timeout: 10_000 });
 
     await page.reload();
 
-    await expect(page.getByText(/step 2 of 3/i)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/step 2 of 2/i)).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("heading", { name: /work timeline/i })).toBeVisible();
   });
 

@@ -527,7 +527,7 @@ test.describe("BossProfile extra coverage", () => {
     await page.route(/\/api\/managers\/by-slug\/alex-johnson/, (route: any) =>
       route.fulfill({
         json: {
-          id: "playwright-test-manager",
+          id: "424242",
           slug: "alex-johnson",
           companySlug: "acme-corp",
           name: "Alex Johnson",
@@ -544,13 +544,13 @@ test.describe("BossProfile extra coverage", () => {
         },
       })
     );
-    await page.route(/\/api\/managers\/playwright-test-manager\/reviews/, (route: any) =>
+    await page.route(/\/api\/managers\/424242\/reviews/, (route: any) =>
       route.fulfill({ json: { data: [] } })
     );
-    await page.route(/\/api\/managers\/playwright-test-manager\/career-segments/, (route: any) =>
+    await page.route(/\/api\/managers\/424242\/career-segments/, (route: any) =>
       route.fulfill({ json: { data: [] } })
     );
-    await page.route(/\/api\/managers\/playwright-test-manager\/pending-edits/, (route: any) =>
+    await page.route(/\/api\/managers\/424242\/pending-edits/, (route: any) =>
       route.fulfill({ json: { data: [] } })
     );
     await page.route("**/api/users/me/has-contributed", (route: any) =>

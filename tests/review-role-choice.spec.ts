@@ -4,7 +4,7 @@ import { MOCK_MANAGER, mockManagerPage } from "./fixtures";
 /*
   A NUMERIC MANAGER ID, because the real one is numeric and this screen depends on that.
 
-  The shared fixture's TEST_MANAGER_ID is the slug "playwright-test-manager". The employments
+  The shared fixture's TEST_MANAGER_ID is the slug "424242". The employments
   endpoint takes a bigint path parameter, so BossProfile converts the id and declines to fetch when
   the result is not a number - correct behaviour that a slug-shaped fixture id would hide behind a
   picker that simply never loads. Writing the id as managers.id actually stores it keeps the test

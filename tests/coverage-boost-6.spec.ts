@@ -24,7 +24,7 @@ import {
   TEST_MANAGER_ID,
   TEST_MANAGER_SLUG,
   TEST_COMPANY_SLUG,
-  pickLocation, answerLocation } from "./fixtures";
+  pickLocation, answerLocationIfAsked } from "./fixtures";
 
 
 /*
@@ -52,7 +52,7 @@ async function openWriteReviewForm(page: Page) {
   // The form opens on step 1, "Write a Review" - the manager information.
   await expect(page.getByRole("heading", { name: /^write a review$/i })).toBeVisible({ timeout: 8000 });
   // The review's first step requires a location now, and it is no longer prefilled from the IP.
-  await answerLocation(page, "review");
+  await answerLocationIfAsked(page, "review");
 }
 
 /*

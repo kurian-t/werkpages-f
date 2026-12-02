@@ -4,7 +4,7 @@ import {
   MOCK_USER,
   TEST_MANAGER_ID,
   mockManagerPage,
-  advanceToDatesStep, answerLocation } from "./fixtures";
+  advanceToDatesStep, clickWriteAReview } from "./fixtures";
 
 /**
  * The warning shown when a review's period disagrees with what other people have said.
@@ -57,10 +57,15 @@ async function openDates(page: any, segments: any[] = [SEGMENT_ELSEWHERE]) {
   */
   await expect(page.getByText(MOCK_MANAGER.name).first()).toBeVisible({ timeout: 10_000 });
   await page.waitForTimeout(600);
-  await page.getByRole("button", { name: /write a review/i }).first().click({ timeout: 15_000 });
-  // Opened directly rather than through clickWriteAReview, so the location is answered here. The
-  // review's first step requires it now and it is no longer prefilled from the reader's IP.
-  await answerLocation(page, "review");
+  /*
+    THROUGH clickWriteAReview, because pressing the button no longer opens the form.
+
+    With roles to list it opens a MENU of them, and the form opens on whichever is chosen. Opening
+    it "directly" therefore left the menu on screen and every test here waited for a step indicator
+    that was never going to appear. The shared opener takes that step and answers the location only
+    if this form still asks, which it does not once a recorded role is chosen.
+  */
+  await clickWriteAReview(page);
   await advanceToDatesStep(page);
   await expect(page.getByLabel("From month")).toBeVisible({ timeout: 10_000 });
 }
