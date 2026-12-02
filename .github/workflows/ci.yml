@@ -195,7 +195,20 @@ jobs:
 
       - name: Build backend JAR
         working-directory: backend
-        run: mvn clean package
+        # -Dmaven.legacyLocalRepo=true makes Maven TRUST the restored cache.
+        #
+        # setup-java's `cache: maven` above restores ~/.m2, and every artifact in it carries a
+        # `_remote.repositories` file naming the repository id it was downloaded from. When that id
+        # is not one of the repositories this build has configured, Maven treats the cached copy as
+        # unverified and goes back to Central to re-resolve it - for every dependency, on every run,
+        # which defeats the cache entirely. On 2026-12-01 that re-resolution was answered with
+        # `429 Too Many Requests` for jackson-bom and the whole build failed before compiling
+        # anything.
+        #
+        # The flag tells Maven to ignore `_remote.repositories` and use what is on disk, which is
+        # the behaviour the cache was added for. It changes nothing about which versions resolve:
+        # the cache key still includes the poms, so a dependency change still fetches.
+        run: mvn clean package -Dmaven.legacyLocalRepo=true
 
       - name: Build & push backend
         working-directory: backend
