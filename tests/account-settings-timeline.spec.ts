@@ -118,20 +118,34 @@ test.describe("Anchoring a review to a period @ci", () => {
 
 test.describe("Two reviews of the same manager @ci", () => {
   /*
-    One review per manager per period. Overlapping periods would let one person's account of one
-    stretch of time be counted twice in that manager's average, which is the cheapest way to move a
-    rating and the reason the rule exists at all.
+    Overlapping periods on the same manager are FLAGGED, not refused.
+
+    They used to be refused, on the reasoning that one stretch of time counted twice is the
+    cheapest way to move a manager's average. The product now treats that as advice instead,
+    because the overlap is just as often legitimate - the copy itself says so: "That is fine if
+    this is a different role: people work with the same manager in two roles, at two employers,
+    or across a move." Two roles under one manager genuinely overlap, and refusing them made an
+    accurate pair of reviews unsaveable.
+
+    So the warning appears and the form stays saveable. The tests below assert exactly where the
+    line now falls: flagged when the manager and the dates both coincide, silent otherwise.
   */
 
   const EARLIER = review({ id: "review-2", workedFrom: "2019-01", workedUntil: "2020-06" });
 
-  test("a period covering one already claimed is refused", async ({ page }) => {
+  test("a period covering one already claimed is flagged, and still saveable", async ({ page }) => {
     await openTimeline(page, [review({ workedFrom: "2021-01", workedUntil: "2022-12" }), EARLIER]);
 
     await dates(page).nth(1).selectOption("2019");
 
     await expect(page.getByText(/already have a review that overlaps this period/i)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    /*
+      ENABLED. This asserted toBeDisabled until 2026-12-01, and had been wrong since the overlap
+      rule became an advisory: the warning renders and the save goes through. Worth keeping as an
+      assertion rather than deleting the test, because a warning that silently disabled the only
+      button on the screen would be a dead end with no way out of it and nothing saying so.
+    */
+    await expect(page.getByRole("button", { name: "Save Changes" })).toBeEnabled();
   });
 
   test("a period that merely abuts another is allowed", async ({ page }) => {

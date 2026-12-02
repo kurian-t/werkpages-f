@@ -427,7 +427,17 @@ test.describe("Rating a workplace @ci", () => {
     await page.getByRole("button", { name: /edit company details/i }).click();
 
     await expect(page.getByPlaceholder("e.g. Acme Corp")).toBeVisible();
-    await page.getByRole("button", { name: /done editing company/i }).click();
+
+    /*
+      And it closes again with no Done control to press.
+
+      This clicked "done editing company" until 2026-12-01, by which time no such control existed:
+      CompanyField passes onEditDone={undefined} deliberately, because picking a company already
+      answers the question and a button that only repeated what had just happened was chrome on a
+      card meant to read as an answer. The field closes on the pick, or on a pointerdown anywhere
+      outside it, which is what this does.
+    */
+    await page.locator("body").click({ position: { x: 4, y: 4 } });
     await expect(page.getByPlaceholder("e.g. Acme Corp")).toHaveCount(0);
   });
 });
