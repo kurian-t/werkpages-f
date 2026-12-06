@@ -8,6 +8,7 @@ import {
   type Employment,
   type IdentitySelection,
 } from "@/lib/roleAwareSubmission";
+import { recordObservation } from "@/lib/managerSearch";
 import { LockedOverlay, LockedPanelCard } from "@/components/LockedNotice";
 import { Stars } from "@/components/Stars";
 import { MIN_OPINIONS_FOR_CONFIDENCE } from "@/components/RatingColumns";
@@ -2133,6 +2134,29 @@ export default function BossProfile() {
 
   // editReviewData is populated directly when the Edit button is clicked (see "Your Reviews" section)
 
+
+  /*
+    RATING_STARTED, once, when the form opens on a subject.
+
+    Opening a rating form establishes what somebody INTENDED to do, and nothing more: it is not
+    evidence that the named person holds that job. The engine treats it exactly that way - it
+    feeds intent confidence and qualifies the subject for research, and the identity and
+    employment gates still need their own independent support. That separation is the whole
+    reason this is a distinct observation kind rather than another snapshot.
+
+    Keyed on the open transition, not on the step, so moving from details to ratings does not
+    record a second start. Fire and forget: a visitor is about to type a rating and nothing here
+    may delay or interrupt that.
+  */
+  useEffect(() => {
+    if (reviewStep === null || !manager) return;
+    recordObservation("rating_started", {
+      name: manager.name,
+      company: manager.company,
+      title: manager.title,
+      selectedManagerId: manager.id,
+    });
+  }, [reviewStep !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reset ratings when review form opens (skip if we just restored from localStorage)
   useEffect(() => {

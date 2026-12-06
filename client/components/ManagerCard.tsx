@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { noteManagerSelected } from "@/lib/managerSearch";
 import { Star } from "lucide-react";
 import { logoDevUrl as buildLogoDevUrl, logoCandidates, companyIdentityOf } from "@/lib/logo";
 import { TopRatedPill } from "@/components/TopRatedPill";
@@ -267,6 +268,19 @@ export function CompanyRow({ company, title, industry, logoUrl, from, domain, br
 }
 
 export default function ManagerCard({ boss, isPending = false, to }: ManagerCardProps) {
+  /*
+    CLICKING THROUGH RESOLVES ONE SUBJECT, which is why the event carries the manager id.
+
+    A visitor who searches A, then B, then finds C has told us about three managers and resolved
+    one. The event is matched to the subject of its own search attempt, so the other two candidates
+    are untouched - any rule scoped to the session rather than the subject closes all three, and
+    this design has made that mistake twice.
+
+    Fire and forget on the click itself rather than on arrival at the profile, because the profile
+    page is reached by several routes and only this one means "I found who I was looking for".
+  */
+  const noteSelection = () => noteManagerSelected(boss);
+
   const rating = Number(boss.overallRating);
   /*
     Shown ONLY when there is no genuine rating. A manager with both has been rated by a person,
@@ -277,7 +291,8 @@ export default function ManagerCard({ boss, isPending = false, to }: ManagerCard
   const showExample = !(rating > 0) && exampleRating > 0;
   return (
     // The shared box, not this file's own copy of it. See ManagerTile.
-    <ManagerTile to={to ?? `/manager/${boss.id}`} tone={isPending ? "pending" : "default"}>
+    <ManagerTile to={to ?? `/manager/${boss.id}`} tone={isPending ? "pending" : "default"}
+                 onNavigate={noteSelection}>
       {/* Top rated - absolute top-right, matching the company cards exactly. The shared component
           rather than a local copy of the markup: this file kept its own, which is how it ended up
           being the one surface that awarded the badge off a single five-star review. */}

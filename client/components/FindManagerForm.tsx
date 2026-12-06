@@ -7,6 +7,7 @@ import { useState, useEffect, useRef } from "react";
 import { useCompanySelection } from "@/hooks/useCompanySelection";
 import { useNavigate } from "react-router-dom";
 import { toNameCase, toJobTitleCase } from "@/lib/utils";
+import { beginSearchAttempt, recordObservation } from "@/lib/managerSearch";
 import ManagerCard from "@/components/ManagerCard";
 import LockedManagerCard from "@/components/LockedManagerCard";
 import { CompanyAutocomplete } from "@/components/CompanyAutocomplete";
@@ -74,6 +75,46 @@ export default function FindManagerForm({ prefilledCompany }: Props) {
       setLoading(false);
       return;
     }
+    /*
+      THE OBSERVATION IS RECORDED HERE, PAST THE NAME CHECK, AND NOT BEFORE IT.
+
+      It was in handleSearch, ahead of this call, on the reasoning that an event should be kept
+      even if the search itself fails. That is right about a search that FAILS and wrong about one
+      the product refuses: validateManagerName rejects "Test Manager", "John Doe" and the rest of
+      the fake-name set, and this path returns without touching the network at all.
+
+      Recording one anyway broke that contract - `fake-name validation does not trigger any API
+      call` in rating-visibility.spec.ts, which is there because a name the product will not accept
+      has no business reaching the server. It also bought nothing: DiscoveryGate refuses the same
+      names downstream, so the write would be a privacy footprint for a candidate that could never
+      be published.
+
+      Still BEFORE the request, so a search that reaches the network and then fails is recorded.
+      That was the valid half of the original reasoning and it is kept.
+    */
+    beginSearchAttempt();
+    recordObservation("search_submitted", {
+      name: `${fn} ${ln}`.trim(),
+      company: c,
+      title: t,
+      companyId: company.id ?? null,
+      /*
+        THE LOCATION, AND ONLY WHEN SOMEBODY ANSWERED IT.
+
+        The form asks "in <country>" and this call left the answer out entirely, so the one field
+        the pipeline has for telling two people of one name apart never arrived: recordObservation
+        has always accepted country and state and posted them as null, and the observe schema has
+        always had somewhere to put them.
+
+        confirmedByPerson, NOT location.country. The field is pre-filled from the visitor's own
+        address, so sending it unconditionally would record where the SEARCHER is as a fact about
+        the manager - which is the thing the comment on the location row below forbids in as many
+        words, and the reason this hook exposes the flag at all. Defaulted means unknown, and
+        unknown must stay unknown.
+      */
+      country: searchLocation.confirmedByPerson ? searchLocation.location.country || null : null,
+      state:   searchLocation.confirmedByPerson ? searchLocation.location.state   || null : null,
+    });
     setLoading(true);
     setError(null);
     setResults(null);
@@ -99,6 +140,18 @@ export default function FindManagerForm({ prefilledCompany }: Props) {
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!allFilled) return;
+    /*
+      A SUBMITTED SEARCH is recorded as its own event rather than left to be inferred from the
+      debounced capture. The capture fires on a pause in typing and says only that somebody was
+      typing; this says they pressed search, which is somebody asserting "find me this person".
+
+      The distinction is read by the publication gate - intent confidence - and by the subject
+      split, because beginSearchAttempt starts a new search operation so a later click-through
+      resolves THIS subject rather than every candidate in the sitting.
+
+      The event itself is recorded inside doSearch, PAST the name check. See the comment there:
+      a name the product refuses must not reach the server, and putting the call here sent one.
+    */
     await doSearch(
       toNameCase(firstName),
       toNameCase(lastName),

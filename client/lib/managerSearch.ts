@@ -112,7 +112,201 @@ export async function captureSearch(
     title: t || null,
     country: geo.country,
     state: geo.state,
+    captureToken: currentEpisodeToken(),
   }).catch(() => {});
+}
+
+/** How long a lull in capturing still counts as the same editing episode. */
+const EPISODE_IDLE_MS = 3 * 60 * 1000;
+
+const EPISODE_KEY = "capture-episode";
+
+/**
+ * The token that ties one person's edits together, so the server can group them.
+ *
+ * ## It no longer means "rewrite one row"
+ *
+ * It did, and that was removed on 2026-12-02. Rewriting the earlier row is lossy in the one case
+ * that matters: "Tina John" becoming "Sarah John" is the same keystrokes as a corrected spelling,
+ * and overwriting destroys the only evidence of which it was. Every capture now keeps its own row
+ * and the server groups them, so this token is a grouping hint rather than an instruction.
+ *
+ * ## What it is for
+ *
+ * `captureKey` dedupes on `firstName|lastName|title|companyName`, which only recognises a repeat
+ * when EVERY field matches. Somebody moving on to a second manager edits the first name first, so
+ * "Tina John" becomes "Sarah John": a different key, a second capture, a second row in the
+ * moderation queue. And because the capture fires on a pause in typing, a name being corrected is
+ * captured at each pause. Production held six rows for one person this way - "Alan Ziemianin",
+ * "Alan Ziemainin", "Alan Zeimainin", "Alan Zaimiani" - all at the same employer and title, each
+ * one costing a model call to assess as though it were a different human being.
+ *
+ * ## Why a time window rather than a per-tab token
+ *
+ * A token for the whole tab would collapse two genuinely different searches an hour apart into one
+ * row, losing the second. The artifacts arrive seconds apart - four, six, eight - and real separate
+ * searches are minutes or hours apart, so a few minutes of idle time separates them cleanly without
+ * having to guess what somebody meant.
+ *
+ * Stored in `sessionStorage`, so it dies with the tab and never follows somebody between visits.
+ * Every access is wrapped: a private window or blocked site data makes this throw, and the capture
+ * must still work without it - no token simply means the old behaviour, one row per distinct key.
+ */
+function currentEpisodeToken(): string | null {
+  try {
+    const now = Date.now();
+    const raw = sessionStorage.getItem(EPISODE_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as { token: string; last: number };
+      if (saved?.token && typeof saved.last === "number" && now - saved.last < EPISODE_IDLE_MS) {
+        sessionStorage.setItem(EPISODE_KEY, JSON.stringify({ token: saved.token, last: now }));
+        return saved.token;
+      }
+    }
+    const token = crypto.randomUUID();
+    sessionStorage.setItem(EPISODE_KEY, JSON.stringify({ token, last: now }));
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ends the current episode, so the next capture starts a new group.
+ *
+ * Called when somebody has plainly finished with one subject - a search that found who they wanted,
+ * or a submitted form - because the next thing they type is a different person and must not
+ * overwrite the record of this one.
+ */
+export function endCaptureEpisode(): void {
+  try {
+    sessionStorage.removeItem(EPISODE_KEY);
+  } catch {
+    /* nothing to clear if storage is unavailable */
+  }
+}
+
+/* ── search observations ─────────────────────────────────────────────────────
+ *
+ * The pipeline that reconstructs managers from searches reads five kinds of event, and only two of
+ * them say anybody MEANT anything. A debounced snapshot is a keystroke; pressing search, or opening
+ * a rating form, is a person doing something deliberate. The publication gate reads the difference,
+ * which is why these are sent rather than inferred from the capture alone.
+ *
+ * Fire and forget, every one. A visitor only knows they are searching, so nothing here may surface
+ * an error or delay a result - the promise is dropped and the catch is empty on purpose.
+ */
+
+export type ObservationKind =
+  | "snapshot"
+  | "search_submitted"
+  | "company_selected"
+  | "manager_selected"
+  | "rating_started";
+
+/** How long one search operation's events stay grouped under the same attempt id. */
+const ATTEMPT_IDLE_MS = 90 * 1000;
+
+const ATTEMPT_KEY = "search-attempt";
+
+/**
+ * The id for ONE search operation, as distinct from the episode, which covers a whole sitting.
+ *
+ * Why both: a visitor who searches A, then B, then clicks through to C has told us about three
+ * managers and resolved one. The selection has to resolve only its own subject, and the episode
+ * cannot say which that is because it spans all three. Any rule scoped to the session rather than
+ * the subject closes all three, which is a bug this design has made twice.
+ *
+ * `beginSearchAttempt` is called when a search is submitted, so each submission starts a new one.
+ */
+function currentSearchAttemptId(): string | null {
+  try {
+    const now = Date.now();
+    const raw = sessionStorage.getItem(ATTEMPT_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw) as { id: string; last: number };
+      if (saved?.id && typeof saved.last === "number" && now - saved.last < ATTEMPT_IDLE_MS) {
+        sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ id: saved.id, last: now }));
+        return saved.id;
+      }
+    }
+    return beginSearchAttempt();
+  } catch {
+    return null;
+  }
+}
+
+/** Starts a new search operation. Called on submit, so the next events group under it. */
+export function beginSearchAttempt(): string | null {
+  try {
+    const id = crypto.randomUUID();
+    sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify({ id, last: Date.now() }));
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records one observation. Never awaited, never surfaces anything.
+ *
+ * `manager_selected` without a manager id is dropped client-side as well as refused server-side:
+ * an event that names nothing cannot resolve anything, and sending it would be a write for nobody.
+ */
+export function recordObservation(
+  kind: ObservationKind,
+  fields: {
+    name?: string | null;
+    company?: string | null;
+    title?: string | null;
+    country?: string | null;
+    state?: string | null;
+    companyId?: number | null;
+    selectedManagerId?: number | null;
+  } = {},
+): void {
+  if (kind === "manager_selected" && !fields.selectedManagerId) return;
+  try {
+    axios.post(`${API_BASE}/api/managers/observe`, {
+      kind,
+      name: fields.name?.trim() || null,
+      company: fields.company?.trim() || null,
+      title: fields.title?.trim() || null,
+      country: fields.country || null,
+      state: fields.state || null,
+      companyId: fields.companyId ?? null,
+      selectedManagerId: fields.selectedManagerId ?? null,
+      captureToken: currentEpisodeToken(),
+      searchAttemptId: currentSearchAttemptId(),
+    }).catch(() => {});
+  } catch {
+    /* a browser without sessionStorage or crypto still searches; it just teaches us less */
+  }
+}
+
+/**
+ * The `manager_selected` event, from the one place that defines it.
+ *
+ * Section 46's rule applied to an observation rather than a field: `ManagerCard` had this inline
+ * and `LockedManagerCard` had nothing, so a LOGGED-OUT visitor clicking a result recorded no
+ * selection at all - which is most searches, and the one event that resolves a subject. Nothing
+ * in the build noticed, because the absence of an event has no symptom: the candidate simply
+ * stays unresolved and reads as an ordinary unfinished one.
+ *
+ * Both cards call this now. A new card gets it by calling it too, not by remembering to.
+ */
+export function noteManagerSelected(boss: {
+  id?: number | string | null;
+  name?: string | null;
+  company?: string | null;
+  title?: string | null;
+}): void {
+  recordObservation("manager_selected", {
+    name: boss.name ?? null,
+    company: boss.company ?? null,
+    title: boss.title ?? null,
+    selectedManagerId: boss.id == null ? null : Number(boss.id),
+  });
 }
 
 /** The key a debounced capture dedupes on, so refining a field captures the better version. */

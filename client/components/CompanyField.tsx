@@ -4,6 +4,7 @@ import { CompanyLogoImg } from "@/components/ManagerCard";
 import { CompanyAutocomplete } from "@/components/CompanyAutocomplete";
 import { FormSubjectCard } from "@/components/RatingFormParts";
 import { RequiredMark } from "@/components/FormFields";
+import { recordObservation } from "@/lib/managerSearch";
 
 /*
   COMPANY NAME -> DOMAIN, REMEMBERED.
@@ -301,6 +302,19 @@ export function CompanyField({
         setPicked({ name, logoUrl: logo });
         /* Picked, so the question is answered and the field closes on it. */
         setEditing(false);
+        /*
+          COMPANY_SELECTED, from the one field that asks this question.
+
+          Here rather than in each page for the reason section 46 gives: five callers wiring an
+          observation correctly is the arrangement that did not work. A CHOSEN company is a
+          materially different fact from a typed one - it resolves to a companies row, which is
+          what C+ requires before it will treat an employer as established - and only this
+          handler knows the difference.
+
+          Fire and forget, like every observation. A visitor is filling in a form and nothing
+          here may delay a keystroke or surface an error.
+        */
+        recordObservation("company_selected", { company: name });
         onSuggestionSelect?.(name, logo);
       }}
       /*

@@ -3,6 +3,7 @@ import { isTopRated, topRatedTitleClearance } from "@/lib/topRated";
 import { TopRatedPill } from "@/components/TopRatedPill";
 import { CompanyRow, CompanyLogoImg } from "./ManagerCard";
 import { ManagerTile } from "@/components/ManagerTile";
+import { noteManagerSelected } from "@/lib/managerSearch";
 import { Stars } from "@/components/Stars";
 
 /** Matches ManagerCard, Companies and Industries - one threshold everywhere. */
@@ -93,7 +94,20 @@ export default function LockedManagerCard({ boss, isLoggedIn: _isLoggedIn, narro
 
   const inner = (
     // The shared box, not this file's own copy of it. See ManagerTile.
-    <ManagerTile to={linkTo} tone="default" inert={!!teaser} layout={layout}>
+    /*
+      THE SELECTION EVENT FIRES FROM THE LOCKED TILE TOO, and it did not.
+
+      This is the card a LOGGED-OUT searcher sees, which is most searches, and it is the click
+      that says "I found who I was looking for". ManagerCard had the hook inline and this had
+      nothing, so the one event that resolves a subject was missing from the larger half of the
+      traffic - with no symptom, because an absent observation just leaves the candidate reading
+      like an ordinary unfinished one.
+
+      onNavigate is ignored by ManagerTile when the tile is inert, which is correct: a teaser is
+      not a link and clicking it selects nothing.
+    */
+    <ManagerTile to={linkTo} tone="default" inert={!!teaser} layout={layout}
+                 onNavigate={() => noteManagerSelected(boss)}>
       {!teaser && !blurRating && isTopRated(boss.overallRating, boss.reviewsCount) ? (
         <TopRatedPill rating={boss.overallRating} reviewCount={boss.reviewsCount} />
       ) : (

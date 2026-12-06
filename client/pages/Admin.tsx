@@ -1,4 +1,6 @@
 import API_BASE from "@/lib/api";
+import { DiscoveryQueue } from "@/components/admin/DiscoveryQueue";
+import { AiProcessingToggle } from "@/components/admin/AiProcessingToggle";
 import { RoleAutocomplete } from "@/components/RoleAutocomplete";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, Link } from "react-router-dom";
@@ -175,22 +177,39 @@ function AutoReviewNote({ m }: { m: any }) {
             )}
             {Array.isArray(m.autoReviewEvidence.pages)
               && m.autoReviewEvidence.pages.length > 0 && (
-              <ul className="mt-1 space-y-0.5">
-                {m.autoReviewEvidence.pages.map((p: any, i: number) => (
-                  <li key={i} className="truncate text-[11px]">
-                    {p?.url ? (
-                      <a href={p.url} target="_blank" rel="noopener noreferrer"
-                         className="text-primary hover:underline">
-                        {p.title || p.url}
-                      </a>
-                    ) : (
-                      <span className="text-muted-foreground">
-                        search failed: {p?.error}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              /*
+                FOLDED AWAY BY DEFAULT.
+
+                Every page the search returned is kept, because a correction whose sources cannot
+                be checked is one nobody should accept. But a search for an ordinary person
+                returns a dozen or more pages about other people, and printing all of them put
+                eighteen irrelevant titles on the card - more text than everything else on the
+                screen put together, telling a moderator nothing. The verdict and the model's own
+                one-line account of what it found are what they read; the full list is for the
+                times they want to check, and <details> keeps it one click away rather than gone.
+              */
+              <details className="mt-1">
+                <summary className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground">
+                  {m.autoReviewEvidence.pages.length} page
+                  {m.autoReviewEvidence.pages.length === 1 ? "" : "s"} searched
+                </summary>
+                <ul className="mt-1 space-y-0.5">
+                  {m.autoReviewEvidence.pages.map((p: any, i: number) => (
+                    <li key={i} className="truncate text-[11px]">
+                      {p?.url ? (
+                        <a href={p.url} target="_blank" rel="noopener noreferrer"
+                           className="text-primary hover:underline">
+                          {p.title || p.url}
+                        </a>
+                      ) : (
+                        <span className="text-muted-foreground">
+                          search failed: {p?.error}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
             {Array.isArray(m.autoReviewEvidence.pages)
               && m.autoReviewEvidence.pages.length === 0 && (
@@ -230,7 +249,7 @@ export default function Admin() {
     paused: boolean; trippedBy: string | null;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles">("pending-managers");
+  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles" | "discovery">("pending-managers");
   const { summary: moderationSummary, reload: reloadModerationSummary } = useModerationSummary();
   const [aiSuggestions, setAiSuggestions] = useState<any[]>([]);
   const [aiSuggestionsTotal, setAiSuggestionsTotal] = useState(0);
@@ -1365,6 +1384,24 @@ export default function Admin() {
                 </span>
               )}
             </button>
+            {/*
+              DISCOVERY, beside the AI tab rather than inside Pending Managers.
+
+              It is a different question. Pending Managers is "what did somebody submit"; this is
+              "who have visitors been looking for, and which of those does a person actually have
+              to decide about". Mixing them is the thing the three lists in here exist to undo.
+            */}
+            <button
+              onClick={() => setActiveTab("discovery")}
+              data-testid="admin-tab-discovery"
+              className={`whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
+                activeTab === "discovery"
+                  ? "border-primary text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Discovery
+            </button>
             <button
               onClick={() => setActiveTab("ai-suggestions")}
               className={`whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
@@ -1921,6 +1958,19 @@ export default function Admin() {
             and shown with counts, because a spelling fifty people use is a different proposition
             from one somebody typed once.
           */}
+          {activeTab === "discovery" && (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Who visitors have been searching for, reconstructed from their searches. Nothing
+                here is a manager row yet, so nothing here is public. The three lists separate what
+                needs a person from what the pipeline is still working on, which is the measurement
+                this replaces one undifferentiated queue with.
+              </p>
+              <AiProcessingToggle />
+              <DiscoveryQueue />
+            </div>
+          )}
+
           {activeTab === "job-titles" && (
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">

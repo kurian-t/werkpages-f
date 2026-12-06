@@ -39,6 +39,7 @@ export const TILE_GRID =
 export function ManagerTile({
   to,
   onClick,
+  onNavigate,
   tone = "default",
   inert = false,
   layout = "grid",
@@ -55,6 +56,15 @@ export function ManagerTile({
    * `minmax(180px, auto)` rows, so company tiles came out 180px tall beside 230px manager tiles.
    */
   onClick?: () => void;
+  /**
+   * Fired when a LINKED tile is followed, as distinct from {@link onClick}, which replaces the
+   * navigation entirely.
+   *
+   * <p>Here so a tile can record that somebody found who they were looking for without taking over
+   * where it goes. Attached to the Link rather than wrapped around it, so the navigation is
+   * untouched and a failure in the callback cannot swallow the click.
+   */
+  onNavigate?: () => void;
   /**
    * Where this tile is being placed.
    *
@@ -97,5 +107,6 @@ export function ManagerTile({
   if (!to || inert) {
     return <div className={className} data-testid={testId ?? "manager-tile"}>{children}</div>;
   }
-  return <Link to={to} className={className} data-testid={testId ?? "manager-tile"}>{children}</Link>;
+  return <Link to={to} className={className} data-testid={testId ?? "manager-tile"}
+               onClick={onNavigate}>{children}</Link>;
 }
