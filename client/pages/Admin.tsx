@@ -401,37 +401,24 @@ export default function Admin() {
     useState<{ url?: string; forName: string } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
 
-  // Reviews per pending manager (lazy-loaded)
-  const [managerReviews, setManagerReviews] = useState<Record<number, { loading: boolean; reviews: any[] }>>({});
-
   /*
-    Reviews load with the queue, not on request.
+    Reviews load with the queue, not on request, and not one request per row.
 
     There was a "See reviews" toggle here, which put the thing being judged one click behind the
     buttons that judge it: approving or rejecting a manager IS a decision about their reviews, and
     asking an admin to go and fetch them first invites deciding without them.
 
-    Loaded once per manager and cached, so opening the queue is one request per row rather than a
-    request every render.
-  */
-  // Every row in the queue gets its reviews, as soon as the queue is known.
-  useEffect(() => {
-    pendingManagers.forEach((m) => { void loadManagerReviews(m.id); });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingManagers]);
+    Then they were loaded eagerly but SEPARATELY - one GET /api/managers/<id>/reviews per row,
+    cached per manager so that at least it was not a request every render. One per row is still
+    far too many: the queue lists up to 50 rows, so opening this page cost up to 59 requests
+    against a limit of 200 per minute per address, and a third refresh exhausted it. On 2026-12-06
+    RateMyManagers production answered every request on this page with "Too many requests", the
+    queue included, and this panel carried the identical fan-out.
 
-  const loadManagerReviews = async (managerId: number) => {
-    if (managerReviews[managerId]) return;
-    setManagerReviews(prev => ({ ...prev, [managerId]: { loading: true, reviews: [] } }));
-    try {
-      // Credentials are on by default, so an admin's request returns held ratings too - the ones
-      // most likely to be the reason this manager is in the queue at all.
-      const res = await axios.get(`${API_BASE}/api/managers/${managerId}/reviews`, { params: { limit: 10 } });
-      setManagerReviews(prev => ({ ...prev, [managerId]: { loading: false, reviews: res.data?.data ?? [] } }));
-    } catch {
-      setManagerReviews(prev => ({ ...prev, [managerId]: { loading: false, reviews: [] } }));
-    }
-  };
+    GET /api/admin/pending-managers now carries each row's ratings itself, batched server-side in
+    one query for the whole page. So they are still here before any admin decides anything, and
+    the page costs one request instead of fifty-one. Do not reintroduce a per-row fetch.
+  */
 
 
   // Confirm dialog state
@@ -1690,12 +1677,10 @@ export default function Admin() {
                         Reviews
                       </p>
                       <div className="space-y-3">
-                        {managerReviews[manager.id]?.loading ? (
-                          <p className="text-xs text-muted-foreground">Loading reviews...</p>
-                        ) : (managerReviews[manager.id]?.reviews.length ?? 0) === 0 ? (
+                        {(manager.reviews?.length ?? 0) === 0 ? (
                           <p className="text-xs text-muted-foreground">No reviews yet.</p>
                         ) : (
-                          managerReviews[manager.id].reviews.map((review: any) => (
+                          manager.reviews.map((review: any) => (
                             <div
                               key={review.id}
                               className={`rounded-lg border p-3 space-y-1 ${
