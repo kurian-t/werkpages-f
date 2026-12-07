@@ -1705,6 +1705,14 @@ export default function Admin() {
                                   Held pending verification
                                 </p>
                               )}
+                              {/* Same label as the held-ratings queue, for the same reason: an
+                                  example counts toward nothing, so approving one moves no number. */}
+                              {review.isExample === true && (
+                                <p data-testid="pending-review-example"
+                                   className="text-xs font-semibold text-slate-600">
+                                  Example rating · counts toward nothing
+                                </p>
+                              )}
                             </div>
                           ))
                         )}
@@ -1766,7 +1774,16 @@ export default function Admin() {
                                     remove.
                                   */}
                                   <a
-                                    href={`/manager/${c.slug || c.id}`}
+                                    /*
+                                      BY ID, NOT BY SLUG. This was `c.slug || c.id`, and
+                                      /manager/:id is the LEGACY NUMERIC-ID route: it fetches
+                                      GET /api/managers/<param>, the by-id endpoint. A slug in
+                                      that position asks for a manager whose id is a word, so
+                                      every candidate that had a slug opened "Manager not found".
+                                      The id route redirects to the canonical slug URL itself
+                                      once the page holds the record.
+                                    */
+                                    href={`/manager/${c.id}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     data-testid="duplicate-candidate-open"

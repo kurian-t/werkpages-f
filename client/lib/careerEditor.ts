@@ -743,9 +743,24 @@ export interface DraftEmployerGroup {
  */
 export function employerTileKeyOf(d: PositionDraft, original: Employment | undefined): string {
   if (d.employerKey) return d.employerKey;
-  const companyId = original ? original.companyId : null;
+  /*
+    NOTHING RECORDED BEHIND IT: ITS OWN IDENTITY, NEVER WHAT HAS BEEN TYPED.
+
+    This returned `n:<typed company>` for such a draft, which contradicted the rule stated above
+    and cost a reader their caret on every keystroke. CareerEditor renders each tile as
+    `<div key={group.key}>`, so a key derived from the company being typed changed on every
+    letter, React unmounted the tile, and the company field inside it was destroyed mid-word. It
+    read as the field throwing you out of edit mode once per letter (reported 2026-12-06).
+
+    `d.key` is minted once when the draft is created and never changes, which is the only thing
+    that can safely identify a position nobody has recorded yet.
+  */
+  if (!original) return `new:${d.key}`;
+  const companyId = original.companyId;
   if (companyId != null) return `c:${companyId}`;
-  const name = (original ? original.company : d.company).trim().toLowerCase();
+  /* A record with no company id still names its employer, and that name is a record rather than
+     something being typed, so it is stable and still groups two spells at one employer. */
+  const name = original.company.trim().toLowerCase();
   if (name) return `n:${name}`;
   return `new:${d.key}`;
 }
