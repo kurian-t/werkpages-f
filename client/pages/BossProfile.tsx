@@ -300,6 +300,27 @@ export default function BossProfile() {
 
   const contextReviews: any[] = reviewsData ?? [];
 
+  /*
+    THE NUMBERS COUNT PUBLISHED RATINGS ONLY.
+
+    `contextReviews` is deliberately wider than the public feed: the endpoint serves a held rating
+    to its own author and to an admin, because withholding it would leave the author no way to know
+    their rating exists. Every average and count on this page was then computed from that list, so
+    the author of a rating waiting on verification, and every moderator, saw it counted in the
+    manager's score while the public saw it nowhere. One held one-star rating pulled a 5.0 manager
+    to 3.7 on their author's screen, and reloading as a stranger put it back, which is what made it
+    look like a phantom.
+
+    The server never had this wrong. ManagerRepository.recalculate writes overall_rating and
+    reviews_count from ReviewSql.genuine, which requires disposition = 'live', so the cached figures
+    always excluded it. This page simply recomputed its own answer from a wider list.
+
+    The LIST still renders contextReviews, badge and all. Only the arithmetic narrows.
+  */
+  const publishedReviews: any[] = contextReviews.filter(
+    (r: any) => r.published !== false && r.disposition !== "held" && r.disposition !== "rejected",
+  );
+
   // Fetch pre-aggregated career segments - all reviews grouped server-side, never paginated
   const { data: careerSegments = [] } = useQuery({
     queryKey: ["manager-career-segments", manager?.id],
@@ -2481,19 +2502,19 @@ export default function BossProfile() {
     return () => document.removeEventListener("mousedown", handler);
   }, [showReviewDropdown]);
 
-  // Calculate category averages for display (driven by contextReviews)
+  // Calculate category averages for display (driven by publishedReviews)
   const calculateCategoryAverages = () => {
     const averages: Record<string, number> = {};
 
-    if (contextReviews.length > 0) {
+    if (publishedReviews.length > 0) {
       RATING_CATEGORIES.forEach((category) => {
-        const ratingsForCategory = contextReviews.map((review) => review.ratings[category] || 0);
+        const ratingsForCategory = publishedReviews.map((review) => review.ratings[category] || 0);
         const total = ratingsForCategory.reduce((acc, rating) => acc + rating, 0);
         averages[category] = total / ratingsForCategory.length || 0;
       });
 
-      const totalRating = contextReviews.reduce((acc, review) => acc + review.overallRating, 0);
-      const averageOverallRating = Math.round((totalRating / contextReviews.length) * 10) / 10 || 0;
+      const totalRating = publishedReviews.reduce((acc, review) => acc + review.overallRating, 0);
+      const averageOverallRating = Math.round((totalRating / publishedReviews.length) * 10) / 10 || 0;
       return { ...averages, overallRating: averageOverallRating };
     } else {
       RATING_CATEGORIES.forEach((category) => {
@@ -3177,7 +3198,7 @@ export default function BossProfile() {
     : "Manager Profile | Werkpages";
 
   const managerReviewCount = manager
-    ? (contextReviews.length || Number((manager as any)?.reviewsCount ?? (manager as any)?.reviews ?? 0))
+    ? (publishedReviews.length || Number((manager as any)?.reviewsCount ?? (manager as any)?.reviews ?? 0))
     : 0;
 
   const pageDescription = manager
@@ -3502,7 +3523,7 @@ export default function BossProfile() {
 
               {/* Compact rating strip */}
               <div className={`flex items-center gap-3 ${gateLocked ? "select-none" : ""}`}>
-                <span className={`text-2xl font-bold text-[#6d5091] tabular-nums leading-none whitespace-nowrap ${gateLocked ? "blur-sm" : ""}`}>
+                <span data-testid="manager-headline-rating" className={`text-2xl font-bold text-[#6d5091] tabular-nums leading-none whitespace-nowrap ${gateLocked ? "blur-sm" : ""}`}>
                   {/*
                     The example's number is the LAST fallback, not an alternative to the genuine
                     one. A ghost holds only a platform example, which is deliberately absent from
@@ -3536,9 +3557,15 @@ export default function BossProfile() {
                       showValue={false}
                     />
                   )}
-                  <p className={`mt-0.5 text-xs text-muted-foreground ${gateLocked ? "blur-sm" : ""}`}>
-                    {(contextReviews.length || manager.reviews || 0) > 0
-                      ? `${(contextReviews.length || manager.reviews || 0).toLocaleString()} ${(contextReviews.length || manager.reviews || 0) === 1 ? 'review' : 'reviews'}${(contextReviews.length || manager.opinions || 0) < MIN_OPINIONS_FOR_CONFIDENCE ? ' (limited data, interpret cautiously)' : ''}`
+                  <p data-testid="manager-review-count" className={`mt-0.5 text-xs text-muted-foreground ${gateLocked ? "blur-sm" : ""}`}>
+                    {/*
+                      managerReviewCount, not a fourth copy of the same expression. This line held
+                      three slightly different ones - two reading `manager.reviews` and one reading
+                      `manager.opinions` - so the number, its plural and its confidence note could
+                      disagree with each other and with the pill above.
+                    */}
+                    {managerReviewCount > 0
+                      ? `${managerReviewCount.toLocaleString()} ${managerReviewCount === 1 ? 'review' : 'reviews'}${managerReviewCount < MIN_OPINIONS_FOR_CONFIDENCE ? ' (limited data, interpret cautiously)' : ''}`
                       : 'No reviews yet'}
                   </p>
                 </div>
@@ -4603,7 +4630,7 @@ export default function BossProfile() {
         <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
           <RatingHighlights
             locked={gateLocked}
-            opinionCount={contextReviews.length || manager.reviews || 0}
+            opinionCount={managerReviewCount}
             highlights={(() => {
             /*
               One sorted list, split - never two independent top-3 and bottom-3 slices. With six
@@ -4657,7 +4684,7 @@ export default function BossProfile() {
                 cta={{ label: "⭐ Rate a manager", onClick: () => navigate("/add") }}
               />
             </div>
-          ) : contextReviews.length > 0 ? (
+          ) : publishedReviews.length > 0 ? (
             <>
               {/*
                 Summary above, detail here.
@@ -4700,10 +4727,10 @@ export default function BossProfile() {
                   statistic about it.
                 */}
                 <p className="mt-3 text-xs text-muted-foreground">
-                  Based on {contextReviews.length} {contextReviews.length === 1 ? "opinion" : "opinions"}
-                  {contextReviews.length < 5
+                  Based on {publishedReviews.length} {publishedReviews.length === 1 ? "opinion" : "opinions"}
+                  {publishedReviews.length < 5
                     ? " · Limited data, interpret cautiously"
-                    : contextReviews.length < 20
+                    : publishedReviews.length < 20
                       ? " · Still a small sample"
                       : ""}
                 </p>

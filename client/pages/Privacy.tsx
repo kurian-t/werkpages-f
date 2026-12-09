@@ -6,135 +6,174 @@ export default function Privacy() {
       <section className="py-16 md:py-24">
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <h1 className="text-4xl font-bold text-foreground mb-2">Privacy Policy</h1>
-          <p className="text-sm text-muted-foreground mb-12">Last updated: March 15, 2026</p>
+          <p className="text-sm text-muted-foreground mb-12">Last updated: December 7, 2026</p>
 
           <div className="space-y-10 text-foreground">
 
             <section>
               <h2 className="text-xl font-semibold mb-3">1. Introduction</h2>
               <p className="text-muted-foreground leading-relaxed">
-                Werkpages ("we", "us", or "our") is committed to protecting your personal information
-                and your right to privacy. This Privacy Policy explains how we collect, use, and safeguard
-                your information when you use our platform (the "Service"). We operate in accordance with
-                Canada's Personal Information Protection and Electronic Documents Act (PIPEDA).
+                This Privacy Policy explains how Werkpages (&ldquo;we,&rdquo; &ldquo;us,&rdquo; or
+                &ldquo;our&rdquo;) collects, uses, discloses, and retains personal information through the
+                Service.
               </p>
             </section>
 
             <section>
               <h2 className="text-xl font-semibold mb-3">2. Information We Collect</h2>
-              <p className="text-muted-foreground leading-relaxed mb-3">We collect the following types of information:</p>
+              <p className="text-muted-foreground leading-relaxed mb-3">We collect:</p>
               <ul className="list-disc list-inside space-y-2 text-muted-foreground">
-                <li><span className="font-medium text-foreground">Account information:</span> your name, email address, and username when you register.</li>
-                <li><span className="font-medium text-foreground">Review data:</span> star ratings and perceived workplace interaction scores you submit.</li>
-                <li><span className="font-medium text-foreground">Unfinished rating answers:</span> the category scores you have entered are saved automatically as you complete a rating form, including if you leave without submitting it.</li>
-                <li><span className="font-medium text-foreground">Manager profile data:</span> names, job titles, company affiliations, and LinkedIn URLs submitted by users.</li>
-                <li><span className="font-medium text-foreground">Usage data:</span> standard server logs including IP address, browser type, and pages visited.</li>
+                <li>
+                  <span className="font-medium text-foreground">Account information:</span> name, email
+                  address, username, and identifiers used to manage your account.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Submissions:</span> ratings, employment
+                  details, searches, profile submissions, corrections, and reports you provide.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Unfinished ratings:</span> answers saved
+                  while you complete a rating form, including answers saved before submission.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Manager information:</span> names, job
+                  titles, employers, work locations, employment history, and supporting information
+                  supplied by users or obtained from public sources.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Technical and usage information:</span> IP
+                  addresses, browser and device information, pages visited, and interactions with the
+                  Service.
+                </li>
+                <li>
+                  <span className="font-medium text-foreground">Correspondence:</span> information you
+                  provide when contacting us.
+                </li>
               </ul>
             </section>
 
             <section>
-              <h2 className="text-xl font-semibold mb-3">3. How We Use Your Information</h2>
-              <p className="text-muted-foreground leading-relaxed mb-3">We use the information we collect to:</p>
+              <h2 className="text-xl font-semibold mb-3">3. How We Use Information</h2>
+              <p className="text-muted-foreground leading-relaxed mb-3">We use information to:</p>
               <ul className="list-disc list-inside space-y-2 text-muted-foreground">
-                <li>Produce anonymous, aggregated workplace statistics, which may be provided to companies on a commercial basis. These are derived from completed and unfinished ratings and never include your account, your identity, individual submissions, or internal identifiers.</li>
-                <li>Provide, operate, and maintain the Service.</li>
-                <li>Associate reviews with your account to prevent duplicate submissions.</li>
-                <li>Respond to reports of inaccurate or inappropriate content.</li>
-                <li>Improve the Service and understand how it is used.</li>
-                <li>Communicate with you regarding your account or the Service.</li>
-              </ul>
-              <p className="text-muted-foreground leading-relaxed mt-3">
-                We do not sell your personal information to third parties.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="text-xl font-semibold mb-3">4. Ratings and Reviews</h2>
-              <p className="text-muted-foreground leading-relaxed">
-                All ratings on Werkpages are star-based scores reflecting individual perceptions
-                of workplace interactions. They do not constitute statements of fact.
-              </p>
-              <p className="text-muted-foreground leading-relaxed mt-3">
-                Ratings are displayed in aggregate form and may be based on a limited number of submissions.
-              </p>
-              <p className="text-muted-foreground leading-relaxed mt-3">
-                You may edit or delete your own reviews at any time from your account settings.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="text-xl font-semibold mb-3">5. Manager Profiles</h2>
-              <p className="text-muted-foreground leading-relaxed">
-                Manager profiles are created by users and may include publicly available professional
-                information such as name, job title, company, and LinkedIn URL. If you believe your 
-                profile contains factually incorrect information (such as an incorrect name, company, 
-                or title), or if you have been incorrectly identified, please contact us and we will 
-                investigate and correct the record. Ratings represent the subjective perceptions of 
-                reviewers and are not subject to removal solely on the basis that they are unfavorable.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="text-xl font-semibold mb-3">6. Data Retention</h2>
-              <p className="text-muted-foreground leading-relaxed">
-                We retain your account information and associated reviews for as long as your account
-                is active. If you delete your account, your personal account data is removed from our
-                systems. Reviews are already pseudonymous and contain no personal account data, so they
-                are retained rather than deleted so that aggregate rating data remains accurate.
-              </p>
-              <p className="text-muted-foreground leading-relaxed mt-4">
-                Incomplete rating responses may be automatically saved and retained for the purpose
-                of generating anonymized, aggregated statistics and insights.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="text-xl font-semibold mb-3">7. Data Security</h2>
-              <p className="text-muted-foreground leading-relaxed">
-                We implement appropriate technical and organizational measures to protect your personal
-                information against unauthorized access, alteration, disclosure, or destruction.
-                Authentication is handled via Auth0 and all data is transmitted over HTTPS. No method
-                of transmission over the internet is 100% secure, however.
-              </p>
-            </section>
-
-            <section>
-              <h2 className="text-xl font-semibold mb-3">8. Your Rights Under PIPEDA</h2>
-              <p className="text-muted-foreground leading-relaxed mb-3">Under PIPEDA, you have the right to:</p>
-              <ul className="list-disc list-inside space-y-2 text-muted-foreground">
-                <li>Access the personal information we hold about you.</li>
-                <li>Request correction of inaccurate information.</li>
-                <li>Withdraw consent to the collection or use of your information, subject to legal or contractual restrictions.</li>
-                <li>File a complaint with the Office of the Privacy Commissioner of Canada.</li>
+                <li>Manage accounts and provide the directory and ratings features.</li>
+                <li>Associate submissions with accounts and prevent duplicate or abusive submissions.</li>
+                <li>
+                  Assess submissions, identify duplicate profiles, and check professional information,
+                  including through automated tools.
+                </li>
+                <li>Calculate and display ratings and aggregate statistics.</li>
+                <li>Generate aggregate statistics from completed and unfinished rating responses.</li>
+                <li>Investigate reports, respond to requests, and maintain security.</li>
+                <li>Understand use of the Service and identify usability problems.</li>
+                <li>Communicate about accounts and the Service.</li>
               </ul>
             </section>
 
             <section>
-              <h2 className="text-xl font-semibold mb-3">9. Third-Party Services</h2>
+              <h2 className="text-xl font-semibold mb-3">4. Public Information and Ratings</h2>
               <p className="text-muted-foreground leading-relaxed">
-                We use Auth0 for authentication. Their privacy practices are governed by their own
-                privacy policy available at auth0.com. We do not use third-party advertising networks
-                or sell your data to any third parties.
+                Manager profiles and their professional information are publicly accessible.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                Published ratings display a randomly generated name for each rating rather than your
+                account username. Employment dates are displayed unless you select the option to hide
+                them. We retain an association between your rating and your account until you unlink it
+                or close your account.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                Unlinking a rating or closing your account removes its association with your account but
+                does not erase the rating itself. It may remain published or be republished without your
+                account attribution and continue to contribute to aggregate scores, subject to applicable
+                law.
+              </p>
+            </section>
+
+            <section>
+              <h2 className="text-xl font-semibold mb-3">5. Analytics and Browser Storage</h2>
+              <p className="text-muted-foreground leading-relaxed">
+                We use analytics to understand how visitors use the Service and identify usability
+                problems. Cookies or similar browser storage may be used to support authentication,
+                security, and analytics.
+              </p>
+            </section>
+
+            <section>
+              <h2 className="text-xl font-semibold mb-3">6. Sharing and Service Providers</h2>
+              <p className="text-muted-foreground leading-relaxed">
+                We use service providers for authentication, hosting, security, communications, analytics,
+                and automated assessment.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                These providers process information relevant to their functions, including account
+                information for authentication, technical and interaction information for analytics and
+                security, and submitted professional information for automated assessment.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                We may also disclose information where required or permitted by law, including to respond
+                to valid legal demands.
+              </p>
+            </section>
+
+            <section>
+              <h2 className="text-xl font-semibold mb-3">7. Retention</h2>
+              <p className="text-muted-foreground leading-relaxed">
+                We retain personal information for as long as reasonably necessary for the purposes
+                described in this policy and to meet applicable legal requirements. Information no longer
+                needed for those purposes is deleted or anonymized.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                Closing your account removes the association between your account and your ratings.
+                Ratings may remain published as described in section 4. Account information and other
+                retained records remain subject to the retention limits described above.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                Unfinished rating responses are retained for generating aggregate statistics and are
+                subject to the same retention limits.
+              </p>
+            </section>
+
+            <section>
+              <h2 className="text-xl font-semibold mb-3">8. Security</h2>
+              <p className="text-muted-foreground leading-relaxed">
+                We use technical and organizational safeguards appropriate to the sensitivity of the
+                personal information.
+              </p>
+            </section>
+
+            <section>
+              <h2 className="text-xl font-semibold mb-3">9. Your Rights and Choices</h2>
+              <p className="text-muted-foreground leading-relaxed">
+                Subject to applicable law, you may request access to your personal information,
+                correction of inaccuracies, or withdrawal of consent to its collection, use, or
+                disclosure.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                Contact us using the details below. We may need to verify your identity before
+                responding. Where withdrawing consent affects our ability to provide a feature, we will
+                explain the consequences.
+              </p>
+              <p className="text-muted-foreground leading-relaxed mt-3">
+                You may also raise a complaint with the Office of the Privacy Commissioner of Canada.
               </p>
             </section>
 
             <section>
               <h2 className="text-xl font-semibold mb-3">10. Changes to This Policy</h2>
               <p className="text-muted-foreground leading-relaxed">
-                We may update this Privacy Policy from time to time. We will notify you of any material
-                changes by updating the date at the top of this page. Continued use of the Service after
-                changes constitutes acceptance of the updated policy.
+                We may update this policy and will identify the date of the revision. Where required by
+                applicable law, we will notify you and obtain consent before introducing changes.
               </p>
             </section>
 
             <section>
               <h2 className="text-xl font-semibold mb-3">11. Contact Us</h2>
               <p className="text-muted-foreground leading-relaxed">
-                If you have any questions about this Privacy Policy or wish to exercise your rights,
-                please contact us at{" "}
+                For privacy questions, complaints, or requests, contact our Privacy Officer at{" "}
                 <a href="mailto:contact@werkpages.com" className="text-primary hover:underline">
                   contact@werkpages.com
-                </a>.
+                </a>
+                .
               </p>
             </section>
 

@@ -4,6 +4,7 @@ import {
   Employment, PositionDraft, draftOf, emptyDraft, intentOf, changedFields, summarize,
   buildSubmission, hasAnythingToSubmit, positionProblem, orderEmployments, locationOf,
   isRemovable,
+  employerTileKeyOf,
   STATUS_CHOICES,
   CHANGE_FIELDS,
 } from "./careerEditor";
@@ -506,5 +507,68 @@ describe("titles are normalised on submission", () => {
       { positions: Record<string, unknown>[] };
     // changedFields leaves the title out entirely when it is blank, so the position carries none.
     expect(body.positions[0]?.title ?? null).toBeNull();
+  });
+});
+
+/**
+ * THE TILE KEY MUST NOT MOVE WHILE SOMEBODY IS TYPING.
+ *
+ * <p>Reported 2026-12-06: in the career editor, every letter typed into the company field threw
+ * the reader out of edit mode. One letter, one escape.
+ *
+ * <p>It was not the company field, which is shared with the add and review forms and was fine.
+ * {@code CareerEditor} renders each employer tile as {@code <div key={group.key}>}, and for a
+ * newly added position with nothing recorded behind it this function fell through to
+ * {@code n:<typed company>}. So the key changed on every keystroke, React unmounted the whole
+ * tile, and the input inside it went with the caret.
+ *
+ * <p>The function's own documentation already said an addition's key is "Never derived from its
+ * typed company" - the fallback simply did not honour it. A draft with no record behind it is
+ * identified by its own {@code key}, which never changes while somebody types.
+ */
+describe("employerTileKeyOf", () => {
+  it("does not change while a new position's company is being typed", () => {
+    const d = { ...emptyDraft(), title: "Planner" };
+
+    const keys = ["A", "Ac", "Acm", "Acme"].map(company =>
+      employerTileKeyOf({ ...d, company }, undefined));
+
+    expect(new Set(keys).size).toBe(1);
+    expect(keys[0]).toBe(`new:${d.key}`);
+  });
+
+  it("is stable even as the typed company is cleared and retyped", () => {
+    const d = { ...emptyDraft(), title: "Planner" };
+    const before = employerTileKeyOf({ ...d, company: "Acme" }, undefined);
+    const cleared = employerTileKeyOf({ ...d, company: "" }, undefined);
+    const after = employerTileKeyOf({ ...d, company: "Beta" }, undefined);
+
+    expect(cleared).toBe(before);
+    expect(after).toBe(before);
+  });
+
+  it("still keys a recorded position by the employer the RECORD names", () => {
+    /*
+      The point of the original fallback, and it has to keep working: correcting the company on a
+      recorded position must leave the card in the tile it is recorded under, because the records
+      still say the old employer until a moderator agrees.
+    */
+    const recorded = { id: 7, company: "Marlowe Freight", companyId: null } as unknown as Employment;
+    const d = { ...emptyDraft(), title: "Lead", company: "Retyped Different Co" };
+
+    expect(employerTileKeyOf(d, recorded)).toBe("n:marlowe freight");
+  });
+
+  it("keys a recorded position by company id where the record has one", () => {
+    const recorded = { id: 7, company: "Marlowe Freight", companyId: 42 } as unknown as Employment;
+    const d = { ...emptyDraft(), title: "Lead", company: "Anything At All" };
+
+    expect(employerTileKeyOf(d, recorded)).toBe("c:42");
+  });
+
+  it("keeps an addition in the tile it was added in", () => {
+    const d = { ...emptyDraft(), employerKey: "c:42", company: "Marlowe Freight" };
+
+    expect(employerTileKeyOf(d, undefined)).toBe("c:42");
   });
 });

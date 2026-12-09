@@ -46,6 +46,7 @@ const Admin = lazy(() => import("./pages/Admin"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const Privacy = lazy(() => import("./pages/Privacy"));
 const Terms = lazy(() => import("./pages/Terms"));
+const Copyright = lazy(() => import("./pages/Copyright"));
 const About = lazy(() => import("./pages/About"));
 const SupportUs = lazy(() => import("./pages/SupportUs"));
 const EmailVerified = lazy(() => import("./pages/EmailVerified"));
@@ -114,6 +115,7 @@ const App = () => (
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/privacy" element={<Privacy />} />
             <Route path="/terms" element={<Terms />} />
+            <Route path="/copyright" element={<Copyright />} />
             <Route path="/about" element={<About />} />
             <Route path="/what-is-werkpages" element={<WhatIsWerkpages />} />
             <Route path="/support" element={<SupportUs />} />

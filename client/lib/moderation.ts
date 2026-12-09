@@ -180,6 +180,15 @@ export type HeldRating = {
   blockingConflictKind: string | null;
   whyHeld: string;
   actionToRelease: string;
+  /**
+   * A platform-generated demonstration tile rather than somebody's opinion.
+   *
+   * Examples reach this queue held and looked identical to a real rating, so an admin could
+   * publish one and then find that no statistic moved. Nothing is wrong when that happens:
+   * `ReviewSql.genuine` excludes examples from every figure by design, so approving one can
+   * never change a count. The queue says so now rather than letting it be rediscovered.
+   */
+  isExample: boolean;
   wouldPublishNow: boolean;
 };
 

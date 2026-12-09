@@ -1439,6 +1439,20 @@ export function HeldRatingsQueue({ onChanged }: { onChanged?: () => void }) {
             <span className="text-sm text-muted-foreground">for</span>
             <ManagerLink id={r.managerId} slug={r.managerSlug} name={r.managerName} />
             <Waiting since={r.submittedAt} />
+            {/*
+              Said plainly, because publishing one of these changes no statistic and the silence
+              afterwards reads as a broken counter rather than as a demonstration tile behaving
+              exactly as designed.
+            */}
+            {r.isExample && (
+              <span
+                data-testid="held-rating-example"
+                title="A platform-generated demonstration tile. It is not somebody's opinion and never counts toward any rating, average or total."
+                className="rounded-full border border-slate-300 bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700"
+              >
+                Example rating · counts toward nothing
+              </span>
+            )}
           </div>
           <div className="mt-2 text-sm">
             <span className="font-medium">Why: </span>{r.whyHeld}
