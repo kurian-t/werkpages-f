@@ -283,7 +283,6 @@ export function CandidateDetail({
   ask: (label: string) => string | null;
   showPrimaryActions?: boolean;
 }) {
-  const [chosen, setChosen] = useState<number[]>([]);
   const revision = candidate.revision;
 
   return (
@@ -461,18 +460,13 @@ export function CandidateDetail({
             Undo combine into {candidate.combinedIntoCandidateId}
           </button>
         )}
-        <button
-          disabled={busy || chosen.length === 0}
-          data-testid="discovery-split"
-          onClick={() => onAct("split", { observationIds: chosen },
-                               "Split out, and this one is held.")}
-          className="rounded border border-border px-3 py-1.5 text-sm disabled:opacity-50"
-          title={chosen.length === 0
-            ? "Tick the observations that are about somebody else"
-            : undefined}
-        >
-          Split out {chosen.length} observation{chosen.length === 1 ? "" : "s"}
-        </button>
+        {/*
+          SPLIT IS NOT HERE. It lives on the card, because the checkboxes it needs live on the
+          card: a search is ticked inside the search it belongs to, and those moved out of this
+          panel when they became cards of their own. A second Split button here was reachable,
+          looked identical, and could never be enabled, because nothing in this panel can tick
+          anything. Found by the spec, which could not say which of the two it meant.
+        */}
         {candidate.lockedBy ? (
           <button
             disabled={busy}

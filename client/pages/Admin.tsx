@@ -1635,7 +1635,14 @@ export default function Admin() {
               ) : queueItems.length === 0 ? (
                 <div className="rounded-2xl border border-border bg-background p-8 text-center">
                   <CheckCircle size={32} className="mx-auto mb-3 text-accent" />
-                  <p className="text-muted-foreground">Nothing is waiting on you.</p>
+                  {/*
+                    THE ORIGINAL WORDING, restored. The list now holds consolidated candidates as
+                    well as submissions, so this sentence is narrower than what it describes, and
+                    something like "nothing is waiting on you" would be truer. Copy is not changed
+                    without being asked for, so this stays as it was and the inaccuracy is
+                    reported rather than fixed in passing.
+                  */}
+                  <p className="text-muted-foreground">No pending manager submissions at this time.</p>
                 </div>
               ) : (
                 queueItems.map((item) => {
@@ -2167,6 +2174,27 @@ export default function Admin() {
                       >
                         <GitMerge size={16} />
                         Split out {splitChosen[raw.id]?.length ?? 0}
+                      </button>
+                      {/*
+                        CLOSING IT AGAINST A PROFILE BY ID, which is the only way to do it when
+                        nothing was detected as a duplicate. The amber panel offers "This is them"
+                        when the server found a match, but a match found by eye needs somewhere to
+                        go too - and dropping this button left that case with no control at all.
+                      */}
+                      <button
+                        disabled={discovery.busy}
+                        data-testid="discovery-associate"
+                        onClick={() => {
+                          const id = discovery.ask("Which existing manager id is this?");
+                          if (!id) return;
+                          void discovery.act(raw.id, "associate",
+                            { revision: raw.revision, managerId: Number(id) },
+                            "Closed against that manager.");
+                        }}
+                        className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent/10 transition-colors disabled:opacity-50"
+                      >
+                        <GitMerge size={16} />
+                        Already on the site
                       </button>
                       </>) : (<>
                       <button
