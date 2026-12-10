@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import { toast } from "sonner";
 import API_BASE from "@/lib/api";
+import { CompanyLogoImg } from "@/components/ManagerCard";
+import { ChevronDown, ChevronUp } from "lucide-react";
 
 /**
  * The manager-discovery admin surface.
@@ -42,7 +44,7 @@ interface FieldValue {
   conflict?: boolean;
 }
 
-interface Candidate {
+export interface Candidate {
   id: number;
   revision: number;
   state: string;
@@ -60,9 +62,17 @@ interface Candidate {
   observations?: Observation[];
   evidence?: Evidence[];
   decisions?: Decision[];
+  /*
+    THE MANAGER ROW THAT IS ALREADY THIS SAME THING, decided on the server in one query per page.
+    A candidate matching a pending submission is that submission's provenance and must not also be
+    a row of its own; a candidate matching a live profile is not work at all. Both are null for the
+    ordinary case, which is a person nobody has a row for yet.
+  */
+  matchedPendingManagerId?: number | null;
+  matchedLiveManagerId?: number | null;
 }
 
-interface Observation {
+export interface Observation {
   id?: number;
   kind: string;
   fieldsBorne: string[];
@@ -97,31 +107,76 @@ interface Decision {
 
 const FIELD_ORDER = ["name", "company", "title", "country", "state"];
 
-export function DiscoveryQueue() {
-  const [queue, setQueue] = useState<Queue>("needs-you");
+/**
+ * @param onQueueChange told which of the three lists is showing, so the page around this one can
+ *   keep its own sections in step. Reported, twice and with feeling: the submitted-profiles queue
+ *   rendered beneath this component whatever list was selected, so picking "Resolved" produced
+ *   "Nothing here." followed immediately by twenty-two profiles awaiting review. Both are work,
+ *   but only one of them is work the discovery pipeline escalated, and a list labelled history
+ *   must not be followed by a wall of pending decisions.
+ */
+/**
+ * THE DISCOVERY WORK, AS A HOOK, BECAUSE IT IS NO LONGER A LIST OF ITS OWN.
+ *
+ * Asked for in these words: "I told you these need to be integrated INTO the pending queue. Not
+ * sitting on top of it as a separate LIST. Also these should appear as the SAME STYLE as the
+ * already EXISTING PENDING MANAGERS. ITS THE SAME THING. THEY ARE PENDING MANAGERS REQUIRING
+ * REVIEW SO WHY DOES IT LOOK SO DIFFERENT? We already have the tiles and drop downs etc, WE CAN
+ * RE-USE WHAT WAS ALREADY BUILT FOR THIS PURPOSE AND CONSOLIDATE INTO ONE LIST."
+ *
+ * That is right, and the previous shape was wrong for a reason worth keeping written down: a
+ * candidate and a pending submission are the same proposition to the person looking at the screen
+ * ("somebody may need a profile, decide"), and they differed only in which internal table they
+ * came out of. Which table a row came from is this code's problem, not the operator's.
+ *
+ * So this module no longer renders a queue. It supplies the data and the actions, and the one
+ * queue in Admin renders both kinds of row through the same card.
+ *
+ * <h2>needs-you only</h2>
+ *
+ * The awaiting and resolved lists are gone from the surface, each for its own stated reason:
+ *
+ *   "I do not see ANY POINT in seeing an awaiting list when there is genuinely NO ACTION I CAN
+ *    TAKE, what is the point?"
+ *
+ * None. A queue is a list of decisions; a list of things the pipeline has not finished with is a
+ * number, and the number is already in the headline. And resolved is history: no button on it, and
+ * the only question it answers ("why does this profile exist") is asked while looking at the
+ * profile, which is where its provenance now appears. The endpoints are untouched and still
+ * serve both, so nothing is lost to anything that reads them.
+ */
+export function useDiscoveryWork() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [needsYouTotal, setNeedsYouTotal] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [configured, setConfigured] = useState(true);
   const [open, setOpen] = useState<Candidate | null>(null);
   const [metrics, setMetrics] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (which: Queue) => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const res = await axios.get(`${API_BASE}/api/admin/discovery/candidates`, {
-        params: { queue: which, limit: 50 },
+        params: { queue: "needs-you", limit: 50 },
       });
       setCandidates(Array.isArray(res.data?.candidates) ? res.data.candidates : []);
       setCounts(res.data?.counts ?? {});
       setNeedsYouTotal(res.data?.needsYouTotal ?? 0);
+      setConfigured(true);
     } catch (err: any) {
+      /*
+        A 503 IS NOT AN ERROR TO SHOUT ABOUT HERE. Discovery is optional on a backend; before the
+        lists were merged a toast was right, because the operator had clicked a tab and deserved
+        to know why it was blank. Now this loads underneath the pending queue on every visit to
+        the admin page, so an unconfigured backend would have shouted at them for arriving.
+      */
       if (err?.response?.status === 503) {
-        toast.error("Manager discovery is not configured on this backend.");
+        setConfigured(false);
       } else {
         toast.error(err?.response?.data?.error ?? err?.response?.data?.message
-                    ?? "Could not load the discovery queue.");
+                    ?? "Could not load searched-for people.");
       }
       setCandidates([]);
     } finally {
@@ -129,7 +184,7 @@ export function DiscoveryQueue() {
     }
   }, []);
 
-  useEffect(() => { load(queue); }, [queue, load]);
+  useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
     axios.get(`${API_BASE}/api/admin/discovery/metrics`, { params: { days: 7 } })
@@ -138,14 +193,16 @@ export function DiscoveryQueue() {
   }, []);
 
   /** Opens one candidate in full. The list carries a summary; this reads the detail endpoint. */
-  const openCandidate = async (id: number) => {
+  const openCandidate = useCallback(async (id: number) => {
     try {
       const res = await axios.get(`${API_BASE}/api/admin/discovery/candidates/${id}`);
       setOpen(res.data);
     } catch {
       toast.error("Could not load that candidate.");
     }
-  };
+  }, []);
+
+  const closeCandidate = useCallback(() => setOpen(null), []);
 
   /**
    * One action, one place.
@@ -153,15 +210,22 @@ export function DiscoveryQueue() {
    * A 409 is not a failure to report as an error: it means somebody else got there first, so it
    * says so plainly and reloads rather than leaving a stale screen the operator will press again.
    */
-  const act = async (path: string, body: Record<string, unknown>, done: string) => {
-    if (!open) return;
+  const act = useCallback(async (
+    id: number, path: string, body: Record<string, unknown>, done: string,
+  ) => {
     setBusy(true);
     try {
-      await axios.post(
-        `${API_BASE}/api/admin/discovery/candidates/${open.id}/${path}`, body);
+      await axios.post(`${API_BASE}/api/admin/discovery/candidates/${id}/${path}`, body);
       toast.success(done);
-      await load(queue);
-      await openCandidate(open.id);
+      await load();
+      /*
+        REOPEN ONLY IF IT WAS OPEN. The actions are on the card now, so most of them are pressed
+        with nothing expanded, and reopening would expand a card the operator never opened.
+      */
+      setOpen((wasOpen) => {
+        if (wasOpen && wasOpen.id === id) void openCandidate(id);
+        return wasOpen;
+      });
     } catch (err: any) {
       const status = err?.response?.status;
       /*
@@ -173,146 +237,51 @@ export function DiscoveryQueue() {
       */
       const message = err?.response?.data?.error ?? err?.response?.data?.message;
       if (status === 409) {
-        toast.error(message || "That candidate changed while you were looking at it. Reloaded.");
-        await load(queue);
-        await openCandidate(open.id);
+        toast.error(message || "That changed while you were looking at it. Reloaded.");
+        await load();
+        setOpen((wasOpen) => {
+          if (wasOpen && wasOpen.id === id) void openCandidate(id);
+          return wasOpen;
+        });
       } else {
         toast.error(message || "That did not work.");
       }
     } finally {
       setBusy(false);
     }
-  };
+  }, [load, openCandidate]);
 
-  const ask = (label: string): string | null => {
+  const ask = useCallback((label: string): string | null => {
     const typed = window.prompt(label);
     return typed && typed.trim() ? typed.trim() : null;
+  }, []);
+
+  return {
+    candidates, counts, needsYouTotal, loading, configured,
+    open, openCandidate, closeCandidate, act, ask, busy, reload: load, metrics,
   };
-
-  return (
-    <div className="space-y-4" data-testid="discovery-queue">
-      {/* ── the one number worth putting beside the queue ──────────────── */}
-      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card p-3">
-        <span className="text-sm font-medium">
-          Needs you:{" "}
-          <span data-testid="discovery-needs-you-total" className="font-bold">
-            {needsYouTotal}
-          </span>
-        </span>
-        {Object.entries(counts).map(([state, n]) => (
-          <span key={state} className="text-xs text-muted-foreground">
-            {state.replace(/_/g, " ")}: {n}
-          </span>
-        ))}
-        {metrics && (
-          <span className="ml-auto text-xs text-muted-foreground"
-                data-testid="discovery-metrics">
-            {String(metrics.escalationRate ?? "")
-              ? `escalation ${metrics.escalationRate}` : ""}
-            {metrics.spendCentsToday != null
-              ? ` · spent today ${metrics.spendCentsToday}c` : ""}
-          </span>
-        )}
-      </div>
-
-      {/* ── the three lists ───────────────────────────────────────────── */}
-      <div className="flex gap-2 border-b border-border">
-        {([
-          ["needs-you", "Needs you"],
-          ["awaiting", "Awaiting"],
-          ["resolved", "Resolved"],
-        ] as [Queue, string][]).map(([key, label]) => (
-          <button
-            key={key}
-            data-testid={`discovery-tab-${key}`}
-            onClick={() => { setOpen(null); setQueue(key); }}
-            className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
-              queue === key
-                ? "border-primary text-primary"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-        <button
-          onClick={() => {
-            const name = ask("Suppress which name? (exactly as it should never be rebuilt)");
-            if (!name) return;
-            const company = window.prompt("At which employer? Blank for every employer.") || null;
-            axios.post(`${API_BASE}/api/admin/discovery/suppressions`, {
-              name, company, reason: "removal_request",
-            })
-              .then(() => { toast.success("Erased and suppressed."); load(queue); })
-              .catch((e) => toast.error(e?.response?.data?.error
-                                        ?? e?.response?.data?.message
-                                        ?? "That did not work."));
-          }}
-          className="ml-auto px-3 py-2 text-sm text-destructive hover:underline"
-          data-testid="discovery-suppress"
-        >
-          Honour a removal request
-        </button>
-      </div>
-
-      {loading && <p className="text-sm text-muted-foreground">Loading…</p>}
-
-      {!loading && candidates.length === 0 && (
-        <p className="text-sm text-muted-foreground" data-testid="discovery-empty">
-          {queue === "needs-you"
-            ? "Nothing needs a person. That is the number this is for."
-            : "Nothing here."}
-        </p>
-      )}
-
-      <div className="space-y-2">
-        {candidates.map((c) => (
-          <button
-            key={c.id}
-            data-testid={`discovery-candidate-${c.id}`}
-            onClick={() => openCandidate(c.id)}
-            className="block w-full rounded-lg border border-border bg-card p-3 text-left hover:border-primary"
-          >
-            <div className="flex flex-wrap items-baseline gap-2">
-              <span className="font-medium">{c.fields?.name?.value || "(no name)"}</span>
-              <span className="text-sm text-muted-foreground">
-                {c.fields?.title?.value || "no title"} &middot; {c.fields?.company?.value || "no employer"}
-              </span>
-              <span className="ml-auto rounded bg-muted px-2 py-0.5 text-xs">
-                {c.state.replace(/_/g, " ")}
-              </span>
-            </div>
-            <div className="mt-1 text-xs text-muted-foreground">
-              {c.distinctSessions} sitting{c.distinctSessions === 1 ? "" : "s"}
-              {" · identity "}{c.confidences?.identity ?? "low"}
-              {" · duplicate "}{c.confidences?.duplicate ?? "low"}
-              {c.lockedBy ? ` · held: ${c.lockedAction ?? "held"}` : ""}
-            </div>
-          </button>
-        ))}
-      </div>
-
-      {open && (
-        <CandidateDetail
-          candidate={open}
-          busy={busy}
-          onClose={() => setOpen(null)}
-          onAct={act}
-          ask={ask}
-        />
-      )}
-    </div>
-  );
 }
 
-function CandidateDetail({
-  candidate, busy, onClose, onAct, ask,
+/**
+ * The drop-down inside one queue card: what it says, what built it, what was found, what has been
+ * decided, and the acts that are not the two obvious ones.
+ *
+ * @param showPrimaryActions false when the card itself already carries Publish, Dismiss and
+ *   "this is an existing manager". Those three are on the card for the same reason Approve and
+ *   Reject are on a submission's card: they are the decision, and needing to expand a row before
+ *   you may take it is the difference in feel the one-list consolidation was asked to remove.
+ *   The rarer acts stay in here, because combining, splitting and holding are things nobody should
+ *   do without having read the row first.
+ */
+export function CandidateDetail({
+  candidate, busy, onClose, onAct, ask, showPrimaryActions = true,
 }: {
   candidate: Candidate;
   busy: boolean;
   onClose: () => void;
   onAct: (path: string, body: Record<string, unknown>, done: string) => Promise<void>;
   ask: (label: string) => string | null;
+  showPrimaryActions?: boolean;
 }) {
   const [chosen, setChosen] = useState<number[]>([]);
   const revision = candidate.revision;
@@ -368,42 +337,12 @@ function CandidateDetail({
         </table>
       </div>
 
-      {/* ── what built it ─────────────────────────────────────────────── */}
-      <details open>
-        <summary className="cursor-pointer text-sm font-medium">
-          {candidate.observations?.length ?? 0} observation
-          {(candidate.observations?.length ?? 0) === 1 ? "" : "s"}
-        </summary>
-        <ul className="mt-1 space-y-1 text-xs">
-          {(candidate.observations ?? []).map((o, i) => (
-            <li key={o.id ?? i} className="flex items-center gap-2">
-              {o.id != null && (
-                <input
-                  type="checkbox"
-                  data-testid={`discovery-observation-${o.id}`}
-                  checked={chosen.includes(o.id)}
-                  onChange={(e) => setChosen(
-                    e.target.checked
-                      ? [...chosen, o.id as number]
-                      : chosen.filter((x) => x !== o.id))}
-                />
-              )}
-              <span className="font-medium">{o.kind}</span>
-              <span className="text-muted-foreground">{o.fieldsBorne.join(", ")}</span>
-              <span className="text-muted-foreground">{o.observedAt}</span>
-              {o.payloadExpired && (
-                /*
-                  THE STATED TRADE, SHOWN RATHER THAN HIDDEN. The membership row outlives the
-                  payload by design: after seven days this card can say how many observations
-                  built the candidate and which fields each bore on, and cannot say what any of
-                  them said.
-                */
-                <span className="rounded bg-muted px-1.5">text expired</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      </details>
+      {/*
+        THE SEARCHES ARE NOT DRAWN HERE. They are cards inside the queue card, above this panel,
+        because that is where they were asked for: "the cards that make up the consolidated view
+        should be WITHIN the consolidated view card as drop down cards". Drawing them here as well
+        would put the same list on screen twice.
+      */}
 
       {/* ── what was found ────────────────────────────────────────────── */}
       <details open>
@@ -466,6 +405,7 @@ function CandidateDetail({
 
       {/* ── the actions ──────────────────────────────────────────────── */}
       <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+        {showPrimaryActions && (<>
         <button
           disabled={busy}
           data-testid="discovery-publish"
@@ -497,6 +437,7 @@ function CandidateDetail({
         >
           This is an existing manager
         </button>
+        </>)}
         {candidate.combinedIntoCandidateId == null ? (
           <button
             disabled={busy}
@@ -559,6 +500,127 @@ function CandidateDetail({
         candidate going forward; the original searches cannot be reassigned, because the text is
         gone.
       </p>
+    </div>
+  );
+}
+
+/**
+ * THE SEARCHES THAT MADE THE CONSOLIDATED VIEW, each its own small drop-down, below it.
+ *
+ * Asked for in these words: "below the consolidated view, there should be individual cards I can
+ * drop down showing me the info I need regarding that search, and it should look EXACTLY like the
+ * admin panel queue cards that existed before. WE DO NOT NEED TO RE-INVENT THAT." Then, on seeing
+ * them: "make those each drop downs smaller - why is it so large? And make the fields inside of
+ * them APPEAR THE SAME WAY THIS TILE LOOKS."
+ *
+ * So: the collapsed row is one short line, because a stack of five of these lives inside another
+ * card and five full-height headers push the decision off the screen. Opening one shows that
+ * search laid out as the tile lays a person out - the employer's mark, the name in bold, "title at
+ * company" beneath it, then where and when - rather than as a table of keys, which is the same
+ * information in a shape nobody reads.
+ *
+ * <h2>Several open at once, deliberately</h2>
+ *
+ * "There needs to be the ability to show more than one of them within that one card." Each row
+ * owns its own flag, so two spellings can be read side by side, which is the whole reason anybody
+ * opens these.
+ */
+export function SearchList({
+  observations, chosen, onChoose,
+}: {
+  observations: Observation[];
+  chosen: number[];
+  onChoose: (next: number[]) => void;
+}) {
+  const [open, setOpen] = useState<number[]>([]);
+  const n = observations.length;
+
+  return (
+    <div className="space-y-1.5" data-testid="search-list">
+      <p className="text-xs font-medium text-muted-foreground">
+        {n} search{n === 1 ? "" : "es"} built this
+      </p>
+      {observations.map((o, i) => {
+        const key = o.id ?? i;
+        const expanded = open.includes(key);
+        const payload = (o as any).payload as Record<string, string | null> | undefined;
+        const where = [payload?.state, payload?.country].filter(Boolean).join(", ");
+        const when = new Date(o.observedAt);
+
+        return (
+          <div key={key} data-testid="search-card"
+               className="rounded-lg border border-border bg-muted/20">
+            <button
+              type="button"
+              aria-expanded={expanded}
+              onClick={() => setOpen(expanded ? open.filter((x) => x !== key) : [...open, key])}
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left"
+            >
+              <span className="truncate text-xs font-medium text-foreground">
+                {payload?.name || o.kind.replace(/_/g, " ")}
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {payload?.company || "no employer typed"}
+              </span>
+              <span className="ml-auto flex-shrink-0 text-xs text-muted-foreground">
+                {when.toLocaleDateString()}
+              </span>
+              {expanded
+                ? <ChevronUp size={12} className="flex-shrink-0 text-muted-foreground" />
+                : <ChevronDown size={12} className="flex-shrink-0 text-muted-foreground" />}
+            </button>
+
+            {expanded && (
+              <div className="border-t border-border px-3 py-2.5">
+                {o.payloadExpired ? (
+                  <p className="text-xs text-muted-foreground" data-testid="search-text-expired">
+                    What this search said was deleted after seven days. That it happened, when, and
+                    which fields it bore on are kept.
+                  </p>
+                ) : (
+                  /*
+                    THE TILE'S OWN LAYOUT, one size down: mark, bold name, "title at company",
+                    where, when. The same reading order as the card this sits inside, so moving
+                    between the consolidated answer and one search that fed it does not mean
+                    re-learning where to look.
+                  */
+                  <div data-testid="search-text">
+                    <div className="flex items-center gap-2">
+                      <CompanyLogoImg company={payload?.company || "?"} sizeClass="h-5 w-5" eager />
+                      <span className="text-sm font-bold text-foreground">
+                        {payload?.name || "no name typed"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {payload?.title || "no title typed"}
+                      {payload?.company ? ` at ${payload.company}` : ""}
+                    </p>
+                    {where && <p className="text-xs text-muted-foreground">{where}</p>}
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      {o.kind.replace(/_/g, " ")} · {when.toLocaleDateString()} at{" "}
+                      {when.toLocaleTimeString()}
+                    </p>
+                  </div>
+                )}
+                {o.id != null && (
+                  <label className="mt-2 flex items-center gap-1.5 border-t border-border pt-2 text-[11px] text-muted-foreground">
+                    <input
+                      type="checkbox"
+                      data-testid={`discovery-observation-${o.id}`}
+                      checked={chosen.includes(o.id)}
+                      onChange={(e) => onChoose(
+                        e.target.checked
+                          ? [...chosen, o.id as number]
+                          : chosen.filter((x) => x !== o.id))}
+                    />
+                    This search is about somebody else
+                  </label>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

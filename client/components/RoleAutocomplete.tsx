@@ -161,13 +161,27 @@ export function RoleAutocomplete({ id, value, onChange, placeholder, className, 
         );
         if (!res.ok) throw new Error(String(res.status));
         const data = (await res.json()) as RoleSuggestion[];
-        // ASKED OF THE WHOLE ANSWER, before the filter below removes the very row that answers it.
         const known = data.some((s) => s.title.trim().toLowerCase() === query.toLowerCase());
         setExactFor(known ? query : null);
-        // A suggestion identical to what has already been typed is noise.
-        const useful = data.filter(
-          (s) => s.title.toLowerCase() !== query.toLowerCase(),
-        );
+        /*
+          THE EXACT MATCH STAYS IN THE LIST, FIRST.
+
+          It used to be filtered out as "noise", on the reasoning that a suggestion identical to
+          what you have typed tells you nothing. It tells you the one thing that matters: that this
+          title is in the catalogue, and that picking it files your rating under the title everyone
+          else used rather than a free-text lookalike.
+
+          "Manager" is the case that makes it plain. It is the commonest title on the site and the
+          fallback this product writes itself, so somebody typing it saw an empty dropdown, no way
+          to select it, and no confirmation that it existed - while a rarer title they half-typed
+          offered a tidy row to click. Reported as "the exact match is not selectable".
+
+          First, not merely present: it is the best answer by definition, so it must not sit below
+          four partial ones. The rest keep the endpoint's order.
+        */
+        const exact = data.filter((s) => s.title.trim().toLowerCase() === query.toLowerCase());
+        const rest  = data.filter((s) => s.title.trim().toLowerCase() !== query.toLowerCase());
+        const useful = [...exact, ...rest];
         setSuggestions(useful);
         /*
           OPENED WHENEVER THERE IS SOMETHING TO SHOW, AND THE ADD ROW IS SOMETHING TO SHOW.
@@ -186,9 +200,9 @@ export function RoleAutocomplete({ id, value, onChange, placeholder, className, 
         const stillFocused = containerRef.current?.contains(document.activeElement);
         /*
           `query.length >= 2` is what makes the create row reachable, per the comment above. It is
-          qualified by `!known` so that a title the catalogue HOLDS opens nothing: the identical row
-          has just been filtered out, the create row must not be offered, and a listbox with
-          nothing in it would still report itself expanded while covering the controls below.
+          qualified by `!known` so that a title the catalogue HOLDS does not also offer to create
+          it. The list is no longer empty in that case - the exact row is in it now - so this
+          controls the CREATE affordance only, and `useful.length > 0` is what opens the dropdown.
         */
         setOpen(stillFocused ? useful.length > 0 || (query.length >= 2 && !known) : false);
         setActiveIndex(-1);

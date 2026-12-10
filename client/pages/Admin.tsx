@@ -1,13 +1,17 @@
 import API_BASE from "@/lib/api";
-import { DiscoveryQueue } from "@/components/admin/DiscoveryQueue";
+import {
+  useDiscoveryWork, CandidateDetail, SearchList,
+} from "@/components/admin/DiscoveryQueue";
+import { DuplicateMatches } from "@/components/admin/DuplicateMatches";
 import { AiProcessingToggle } from "@/components/admin/AiProcessingToggle";
 import { RoleAutocomplete } from "@/components/RoleAutocomplete";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { CompanyLogoImg } from "@/components/ManagerCard";
 import { Layout } from "@/components/Layout";
 import { useAuth } from "@/hooks/useAuth";
-import { Shield, CheckCircle, XCircle, Ban, RotateCcw, Plus, X, Clock, GitMerge, Pencil, MessageSquare, Star, Building2 } from "lucide-react";
+import { Shield, CheckCircle, XCircle, Ban, RotateCcw, Plus, X, Clock, GitMerge, Pencil, MessageSquare, Star, Building2, ChevronDown, ChevronUp } from "lucide-react";
 import { toast } from "sonner";
 import { ChangeSetReview } from "@/components/ChangeSetReview";
 import { CompanyField } from "@/components/CompanyField";
@@ -249,7 +253,23 @@ export default function Admin() {
     paused: boolean; trippedBy: string | null;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles" | "discovery">("pending-managers");
+  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles">("pending-managers");
+  /*
+    ONE QUEUE, TWO KINDS OF ROW, AND NOBODY IN IT TWICE.
+
+    There were two lists on this tab, stacked, and the discovery one sat on top looking nothing
+    like the submissions below it. Both were wrong. "They are pending managers requiring review so
+    why does it look so different" is exactly right: which internal table a row came out of is
+    this file's problem, not the operator's.
+
+    The awaiting and resolved lists are gone, not moved. There is no act available on either, and
+    a queue is a list of decisions.
+  */
+  const discovery = useDiscoveryWork();
+  /** Which searches an operator has ticked as being about somebody else, per candidate. */
+  const [splitChosen, setSplitChosen] = useState<Record<number, number[]>>({});
+  /** Which rating's breakdown is open. One at a time: a card of eleven-row tables is unreadable. */
+  const [openReview, setOpenReview] = useState<string | null>(null);
   const { summary: moderationSummary, reload: reloadModerationSummary } = useModerationSummary();
   const [aiSuggestions, setAiSuggestions] = useState<any[]>([]);
   const [aiSuggestionsTotal, setAiSuggestionsTotal] = useState(0);
@@ -260,6 +280,52 @@ export default function Admin() {
   // Pending managers state
   const [pendingManagers, setPendingManagers] = useState<any[]>([]);
   const [pendingManagersLoading, setPendingManagersLoading] = useState(true);
+
+  /*
+    THE SAME PERSON MUST NOT OCCUPY TWO ROWS. Asked in these words: "whatever manager is there
+    should not exist twice now in our pending queue going forward, right? Just once."
+
+    It did. One search on 2026-12-02 produced candidate 1 AND pending manager 123, both Alan
+    Ziemianin at hob nob, because the legacy search path and the observation path each write their
+    own row and neither knows about the other. While they were two lists that was merely confusing;
+    in one list it would be the same name twice, which is indefensible.
+
+    The server decides the match, in SQL, over the whole page at once - see
+    ManagerCandidateRepository.alreadyAManager. A candidate that matches a submission is that
+    submission's PROVENANCE, not a second decision: it folds into its card. A candidate that
+    matches somebody already live is not work at all and is counted, not listed.
+  */
+  const candidateForManager = useMemo(() => {
+    const byManager = new Map<number, any>();
+    for (const c of discovery.candidates) {
+      if (c.matchedPendingManagerId != null) byManager.set(Number(c.matchedPendingManagerId), c);
+    }
+    return byManager;
+  }, [discovery.candidates]);
+
+  /*
+    ONE LIST, OLDEST FIRST, which is the order the submissions queue already used. A candidate's
+    createdAt is when the first search for that person arrived, so the two kinds sort against each
+    other honestly: the thing that has been waiting longest is at the top whichever it is.
+  */
+  const queueItems = useMemo(() => {
+    const items: Array<{ kind: "submission"; at: number; manager: any }
+                      | { kind: "candidate"; at: number; candidate: any }> = [];
+    for (const m of pendingManagers) {
+      items.push({ kind: "submission", at: new Date(m.createdAt).getTime() || 0, manager: m });
+    }
+    for (const c of discovery.candidates as any[]) {
+      /*
+        ONLY a match against a PENDING submission removes a row, because that submission is the
+        same decision and is already in this list. A match against a LIVE profile does NOT: the
+        row stays and says "this may already exist", in the words this queue has always used.
+        Hiding it would hide the one case worth seeing.
+      */
+      if (c.matchedPendingManagerId != null) continue;
+      items.push({ kind: "candidate", at: new Date(c.createdAt).getTime() || 0, candidate: c });
+    }
+    return items.sort((a, b) => a.at - b.at);
+  }, [pendingManagers, discovery.candidates]);
 
   /*
     Contribution forms somebody filled in but never submitted. Only the forms with no domain row to
@@ -372,7 +438,12 @@ export default function Admin() {
   const [parentSaving, setParentSaving] = useState(false);
 
   // Pending manager inline edit state
-  const [editingManagerId, setEditingManagerId] = useState<number | null>(null);
+  /*
+    A STRING KEY, not a manager id, because the review queue now holds two kinds of row and their
+    ids come from different tables: manager 13 and candidate 13 are different things, and a numeric
+    key would have opened both editors at once.
+  */
+  const [editingManagerId, setEditingManagerId] = useState<string | null>(null);
   /*
     Where the manager works, on the admin edit.
 
@@ -863,6 +934,44 @@ export default function Admin() {
       setEditingManagerId(null);
     } catch {
       toast.error("Failed to update manager.");
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  /**
+   * The same pencil, the same form, on a candidate.
+   *
+   * Asked for after the queues were merged: "I can also NO LONGER EDIT THIS", and "in the
+   * consolidated view I should still be able to edit the title, company, first and last name and
+   * country just like I do today". The editor is the one above, unchanged; only where the save
+   * goes differs, because a candidate is not a manager row and has no manager endpoint.
+   *
+   * The city is deliberately not sent. A candidate carries country and state only, which is what
+   * a search observation bears, and inventing a third field here would put a value on the card
+   * that no search ever contained.
+   */
+  const handleEditCandidate = async (candidateId: number, revision: number) => {
+    if (!editingName.trim() && !editingTitle.trim() && !editingCompany.name.trim()
+        && !editingLocation.precision) return;
+    setEditSaving(true);
+    try {
+      await axios.post(`${API_BASE}/api/admin/discovery/candidates/${candidateId}/correct`, {
+        revision,
+        name:    editingName.trim()    || undefined,
+        title:   editingTitle.trim()   || undefined,
+        company: editingCompany.name.trim() || undefined,
+        ...(editingLocation.precision ? {
+          country: editingLocation.country || "",
+          state:   editingLocation.state   || "",
+        } : {}),
+      });
+      await discovery.reload();
+      toast.success("Updated.");
+      setEditingManagerId(null);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error ?? err?.response?.data?.message
+                  ?? "Failed to update.");
     } finally {
       setEditSaving(false);
     }
@@ -1379,17 +1488,6 @@ export default function Admin() {
               to decide about". Mixing them is the thing the three lists in here exist to undo.
             */}
             <button
-              onClick={() => setActiveTab("discovery")}
-              data-testid="admin-tab-discovery"
-              className={`whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
-                activeTab === "discovery"
-                  ? "border-primary text-primary"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              Discovery
-            </button>
-            <button
               onClick={() => setActiveTab("ai-suggestions")}
               className={`whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
                 activeTab === "ai-suggestions"
@@ -1511,19 +1609,73 @@ export default function Admin() {
           {/* ── Pending Managers Tab ── */}
           {activeTab === "pending-managers" && (
             <div className="space-y-4">
+              {/*
+                ONE QUEUE. Submitted profiles and people reconstructed from searches, interleaved,
+                in one list, in one card style, because they are one decision: does this person get
+                a profile.
+
+                The discovery panel used to sit above this list with its own three tabs, its own
+                tiles and its own look. That was the complaint, and it was a fair one.
+              */}
+              <section data-testid="admin-queue-pending" className="space-y-4">
+                <h2 className="text-base font-semibold text-foreground">
+                  Needs your review
+                </h2>
+                {/*
+                  NO COUNTERS ABOVE THE LIST. There was a strip reading "From searches, needing
+                  you: 3 / 11 still being worked out / escalation 0", and the objection to it was
+                  exact: the first number is the length of the list directly beneath it, the
+                  second counts a queue removed for having no action on it, and the third is a
+                  developer's measure of the pipeline rather than anything an operator decides
+                  about. The toggle stays: pausing the AI is a thing you do.
+                */}
+                {discovery.configured && <AiProcessingToggle />}
               {pendingManagersLoading ? (
                 <p className="text-muted-foreground text-sm">Loading...</p>
-              ) : pendingManagers.length === 0 ? (
+              ) : queueItems.length === 0 ? (
                 <div className="rounded-2xl border border-border bg-background p-8 text-center">
                   <CheckCircle size={32} className="mx-auto mb-3 text-accent" />
-                  <p className="text-muted-foreground">No pending manager submissions at this time.</p>
+                  <p className="text-muted-foreground">Nothing is waiting on you.</p>
                 </div>
               ) : (
-                pendingManagers.map((manager) => (
-                  <div key={manager.id} className="rounded-2xl border border-border bg-background p-6 shadow-sm">
+                queueItems.map((item) => {
+                  /*
+                    ONE CARD, BOTH KINDS. Asked for in capitals, twice: "these should appear as the
+                    SAME STYLE as the already EXISTING PENDING MANAGERS", and then "KEEP THIS PART
+                    THE SAME BUT AS A CONSOLIDATED VIEW: I SHOULD STILL BE ABLE TO EDIT AND IT
+                    SHOULD STILL LOOK THE SAME".
+
+                    A lookalike card was written first and was wrong for exactly the reason section
+                    46 of the operating rules gives: a second implementation of a control that asks
+                    the same question drifts from the first and loses whatever the first had - here
+                    the pencil, the new-title chip, the location line and the whole edit form.
+
+                    So a candidate is adapted into the shape this card already consumes, and the
+                    card is rendered once. Only the things that genuinely differ branch: where it
+                    came from, whether ratings can exist for it yet, and what the buttons do.
+                  */
+                  const isCandidate = item.kind === "candidate";
+                  const raw = isCandidate ? item.candidate : item.manager;
+                  const manager: any = isCandidate ? {
+                    id: raw.id,
+                    name:    raw.fields?.name?.value ?? "",
+                    title:   raw.fields?.title?.value ?? "",
+                    company: raw.fields?.company?.value ?? "",
+                    country: raw.fields?.country?.value ?? null,
+                    state:   raw.fields?.state?.value ?? null,
+                    city: null,
+                    createdAt: raw.createdAt,
+                    submittedBy: null,
+                    reviews: [],
+                    duplicateCandidates: raw.duplicateCandidates ?? [],
+                    isAutoCreated: false,
+                  } : raw;
+                  const editKey = isCandidate ? `candidate-${raw.id}` : String(raw.id);
+                  return (
+                  <div key={editKey} data-testid={isCandidate ? "queue-card-candidate" : "queue-card-submission"} className="rounded-2xl border border-border bg-background p-6 shadow-sm">
                     <div className="flex items-start justify-between gap-4 mb-4">
                       <div className="min-w-0 flex-1">
-                        {editingManagerId === manager.id ? (
+                        {editingManagerId === editKey ? (
                           <div className="space-y-2">
                             <input
                               value={editingName}
@@ -1576,7 +1728,9 @@ export default function Admin() {
                             />
                             <div className="flex gap-2 pt-1">
                               <button
-                                onClick={() => handleEditManager(manager.id)}
+                                onClick={() => (isCandidate
+                                  ? handleEditCandidate(raw.id, raw.revision)
+                                  : handleEditManager(manager.id))}
                                 disabled={editSaving || (!editingName.trim() && !editingTitle.trim() && !editingCompany.name.trim() && !editingLocation.precision)}
                                 className="rounded-lg bg-[#2e0562] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#2e0562]/90 disabled:opacity-50"
                               >
@@ -1593,9 +1747,24 @@ export default function Admin() {
                         ) : (
                           <div>
                             <div className="flex items-center gap-2">
+                              {/*
+                                The employer's mark, through the one shared chain. The projection
+                                behind this queue now selects the company's own logo_url and
+                                prefers it over the manager row's snapshot, which is what fixed
+                                the guessed-logo bug on public profiles; this is the admin side of
+                                the same fact, so a moderator sees the mark the public will see.
+                                Purely additive to the row: the queue's order is the server's.
+                              */}
+                              <CompanyLogoImg
+                                company={manager.company}
+                                logoUrl={(manager as any).companyLogoUrl ?? (manager as any).logoUrl ?? undefined}
+                                from={manager}
+                                sizeClass="h-7 w-7"
+                                eager
+                              />
                               <h3 className="text-lg font-bold text-foreground">{manager.name}</h3>
                               <button
-                                onClick={() => { setEditingManagerId(manager.id); setEditingName(manager.name); setEditingTitle(manager.title); editingCompany.set(manager.company, (manager as any).companyId ?? undefined, (manager as any).logoUrl ?? undefined); setEditingCompanyLogo({ url: (manager as any).logoUrl ?? undefined, forName: manager.company }); setEditingLocation(adminLocationOf(manager)); setEditingLocationOpen(false); }}
+                                onClick={() => { setEditingManagerId(isCandidate ? `candidate-${manager.id}` : String(manager.id)); setEditingName(manager.name); setEditingTitle(manager.title); editingCompany.set(manager.company, (manager as any).companyId ?? undefined, (manager as any).logoUrl ?? undefined); setEditingCompanyLogo({ url: (manager as any).logoUrl ?? undefined, forName: manager.company }); setEditingLocation(adminLocationOf(manager)); setEditingLocationOpen(false); }}
                                 aria-label="Edit manager"
                                 className="rounded p-0.5 text-muted-foreground hover:text-foreground hover:bg-accent/20 transition-colors"
                               >
@@ -1650,7 +1819,25 @@ export default function Admin() {
                                 </p>
                               );
                             })()}
-                            <p className="text-sm text-muted-foreground mt-1">Submitted by: @{manager.submittedBy}</p>
+                            {isCandidate ? (
+                              /*
+                                WHERE IT CAME FROM, in the position a submission names its
+                                author, because that is the question both lines answer. Two
+                                earlier wordings were rejected and both deserved it: "5 sittings"
+                                uses a word nobody applies to a search, and "nobody submitted
+                                this" leads with an absence instead of saying what the row is.
+                              */
+                              <p className="text-sm text-muted-foreground mt-1"
+                                 data-testid="candidate-provenance">
+                                Consolidated from{" "}
+                                <span className="font-medium text-foreground">
+                                  {raw.distinctSessions} search
+                                  {raw.distinctSessions === 1 ? "" : "es"}
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="text-sm text-muted-foreground mt-1">Submitted by: @{manager.submittedBy}</p>
+                            )}
                             <p className="text-xs text-muted-foreground mt-1">
                               {new Date(manager.createdAt).toLocaleDateString()} at {new Date(manager.createdAt).toLocaleTimeString()}
                             </p>
@@ -1658,19 +1845,58 @@ export default function Admin() {
                         )}
                       </div>
                       <div className="flex flex-col items-end gap-2 flex-shrink-0">
-                        <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700 flex items-center gap-1">
-                          <Clock size={12} />
-                          Pending
-                        </span>
-                        {manager.isAutoCreated && (
+                        {/*
+                          WHAT THIS ROW IS, NOT THAT IT IS WAITING.
+
+                          The "Pending" pill said the one thing the whole list already says: every
+                          card in it is waiting on a decision. Removing it costs nothing and leaves
+                          room for the distinction that does matter, which is where the row came
+                          from. Checked against the data before being written this way:
+                          is_auto_created is (search_created_by_user_id IS NOT NULL OR submitted_by
+                          IS NULL), so a submission is auto-created or deliberate and never both,
+                          and a candidate is neither.
+
+                          Rated is its own pill rather than implied by "deliberate". Adding a
+                          manager normally leaves a rating, held until approval, but not always -
+                          there are deliberate submissions in this queue carrying none - so
+                          folding the two together would assert something false about those rows.
+                        */}
+                        {isCandidate ? (
+                          <span className="flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700">
+                            <Clock size={12} />
+                            Consolidated
+                          </span>
+                        ) : manager.isAutoCreated ? (
                           <span className="rounded-full border border-blue-300 bg-blue-50 px-2 py-1 text-xs font-medium text-blue-700">
                             auto-created
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-amber-300 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-700">
+                            Deliberate
+                          </span>
+                        )}
+                        {(manager.reviews?.length ?? 0) > 0 && (
+                          <span className="flex items-center gap-1 rounded-full border border-fuchsia-300 bg-fuchsia-50 px-2 py-1 text-xs font-medium text-fuchsia-700"
+                                data-testid="queue-pill-rated">
+                            <Star size={12} />
+                            Rated
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Reviews, always. Deciding on a manager is deciding about these. */}
+                    {/*
+                      Reviews, the same block, the same way, whichever kind of row this is:
+                      "if the manager has a rating, it should appear on the consolidated card the
+                      same way it does on a pending manager card today."
+
+                      A submission always shows the block, including when it is empty, because
+                      "nobody has rated this yet" is itself part of the decision. A candidate shows
+                      it only when there is something in it: a candidate is not a manager row, so
+                      ratings reach it only through a manager it has been matched to, and an empty
+                      block on every one of those cards would be noise rather than information.
+                    */}
+                    {(!isCandidate || (manager.reviews?.length ?? 0) > 0) && (
                     <div className="mb-4">
                       <p className="mb-2 flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
                         <MessageSquare size={14} />
@@ -1699,6 +1925,59 @@ export default function Admin() {
                                 </div>
                               </div>
                               <p className="text-xs text-muted-foreground">{review.managerTitle} at {review.managerCompany}</p>
+                              {/*
+                                THE WHOLE RATING, ON REQUEST. Asked for directly: "I should be
+                                able to drop them down and see the entire rating breakdown in the
+                                list of ratings."
+
+                                The scores were always in this payload - buildReviewJson sends
+                                every category - and the queue drew one number out of them and
+                                threw the rest away, which is the number least able to explain
+                                itself. Deciding about a manager is deciding about these.
+                              */}
+                              {review.ratings && Object.keys(review.ratings).length > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid="review-breakdown-toggle"
+                                    onClick={() => setOpenReview(
+                                      openReview === review.id ? null : review.id)}
+                                    className="flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                                  >
+                                    {openReview === review.id ? (
+                                      <><ChevronUp size={12} /> Hide the breakdown</>
+                                    ) : (
+                                      <><ChevronDown size={12} /> Show the breakdown</>
+                                    )}
+                                  </button>
+                                  {openReview === review.id && (
+                                    <ul className="mt-1 space-y-1 border-t border-border pt-2"
+                                        data-testid="review-breakdown">
+                                      {Object.entries(review.ratings).map(([category, score]) => (
+                                        <li key={category} className="flex items-center gap-2">
+                                          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+                                            {category}
+                                          </span>
+                                          <div className="flex flex-shrink-0 items-center gap-0.5">
+                                            {[1,2,3,4,5].map(i => (
+                                              <Star
+                                                key={i}
+                                                size={10}
+                                                className={i <= Math.round(Number(score ?? 0))
+                                                  ? "fill-amber-400 text-amber-400"
+                                                  : "text-border"}
+                                              />
+                                            ))}
+                                            <span className="ml-1 text-xs font-medium text-foreground">
+                                              {score == null ? "-" : Number(score).toFixed(1)}
+                                            </span>
+                                          </div>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </>
+                              )}
                               {/* No free-form text: a rating is scores. See BossProfile. */}
                               {review.disposition === "held" && (
                                 <p className="text-xs font-semibold text-amber-800">
@@ -1718,6 +1997,7 @@ export default function Admin() {
                         )}
                       </div>
                     </div>
+                    )}
 
                     <AutoReviewNote m={manager} />
 
@@ -1733,126 +2013,162 @@ export default function Admin() {
                       and the Approve button below is untouched: a genuinely different person with
                       the same name at the same employer is approved in one press, as before.
                     */}
-                    {Array.isArray((manager as any).duplicateCandidates)
-                      && (manager as any).duplicateCandidates.length > 0 && (
-                      <div
-                        data-testid="pending-duplicate-candidates"
-                        className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 dark:bg-amber-950/20"
-                      >
-                        <p className="mb-2 text-xs font-semibold text-amber-900 dark:text-amber-300">
-                          This may already exist
-                        </p>
-                        <div className="space-y-2">
-                          {(manager as any).duplicateCandidates.map((c: any) => (
-                            <div
-                              key={c.id}
-                              data-testid="duplicate-candidate"
-                              className="rounded-md border border-border bg-background p-2.5"
-                            >
-                              <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0 flex-1">
-                                  <p className="truncate text-sm font-semibold text-foreground">{c.name}</p>
-                                  <p className="truncate text-xs text-muted-foreground">
-                                    {[c.title, c.company].filter(Boolean).join(" at ")}
-                                  </p>
-                                  <p className="text-xs text-muted-foreground">
-                                    {[c.city, c.state, c.country].filter(Boolean).join(", ") || "No location set"}
-                                  </p>
-                                  <p className="mt-0.5 text-xs text-muted-foreground">
-                                    {c.reviewsCount} rating{c.reviewsCount === 1 ? "" : "s"}
-                                    {" · "}
-                                    {/* Said plainly, because "similar" and "identical" are a
-                                        different decision and the distance is already known. */}
-                                    {c.nameDistance === 0 ? "same spelling" : `${c.nameDistance} character${c.nameDistance === 1 ? "" : "s"} different`}
-                                    {c.approvalStatus === "ghost" ? " · auto-created" : ""}
-                                  </p>
-                                </div>
-                                <div className="flex shrink-0 flex-col items-end gap-1.5">
-                                  {/*
-                                    A NEW TAB, deliberately. Opening it in place would lose the
-                                    queue, which is the navigation this whole block exists to
-                                    remove.
-                                  */}
-                                  <a
-                                    /*
-                                      BY ID, NOT BY SLUG. This was `c.slug || c.id`, and
-                                      /manager/:id is the LEGACY NUMERIC-ID route: it fetches
-                                      GET /api/managers/<param>, the by-id endpoint. A slug in
-                                      that position asks for a manager whose id is a word, so
-                                      every candidate that had a slug opened "Manager not found".
-                                      The id route redirects to the canonical slug URL itself
-                                      once the page holds the record.
-                                    */
-                                    href={`/manager/${c.id}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    data-testid="duplicate-candidate-open"
-                                    className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent/10"
-                                  >
-                                    Open profile
-                                  </a>
-                                  <button
-                                    type="button"
-                                    data-testid="duplicate-candidate-merge"
-                                    onClick={() => setInlineMerge({
-                                      pendingId: manager.id,
-                                      pendingName: manager.name,
-                                      keepId: c.id,
-                                      keepName: c.name,
-                                    })}
-                                    className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent/10"
-                                  >
-                                    <GitMerge size={12} aria-hidden="true" />
-                                    Merge into this
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/*
-                                CONFIRMED HERE, not in a modal over the page. A merge is hard to
-                                undo, so it is confirmed; it is confirmed on the row so that the
-                                thing being confirmed is still on screen while you read it.
-                              */}
-                              {inlineMerge
-                                && inlineMerge.pendingId === manager.id
-                                && inlineMerge.keepId === c.id && (
-                                <div
-                                  data-testid="duplicate-candidate-confirm"
-                                  className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 dark:bg-amber-950/20"
-                                >
-                                  <p className="text-xs text-amber-900 dark:text-amber-300">
-                                    Move this submission's ratings onto <strong>{c.name}</strong> and
-                                    close it as a duplicate. The submission is kept and marked
-                                    merged, not deleted.
-                                  </p>
-                                  <div className="mt-2 flex gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => void handleInlineMerge()}
-                                      disabled={inlineMerging}
-                                      data-testid="duplicate-candidate-merge-confirm"
-                                      className="rounded-md bg-[#2e0562] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2e0562]/90 disabled:opacity-50"
-                                    >
-                                      {inlineMerging ? "Merging..." : "Merge"}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setInlineMerge(null)}
-                                      disabled={inlineMerging}
-                                      className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent/10 disabled:opacity-50"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
+                    <DuplicateMatches
+                      matches={(manager as any).duplicateCandidates ?? []}
+                      renderActions={(c) => (
+                        <button
+                          type="button"
+                          data-testid="duplicate-candidate-merge"
+                          onClick={() => setInlineMerge({
+                            pendingId: manager.id,
+                            pendingName: manager.name,
+                            keepId: c.id,
+                            keepName: c.name,
+                          })}
+                          className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent/10"
+                        >
+                          <GitMerge size={12} aria-hidden="true" />
+                          Merge into this
+                        </button>
+                      )}
+                      renderExtra={(c) => (
+                        /*
+                          CONFIRMED HERE, not in a modal over the page. A merge is hard to undo, so
+                          it is confirmed; it is confirmed on the row so that the thing being
+                          confirmed is still on screen while you read it.
+                        */
+                        inlineMerge
+                          && inlineMerge.pendingId === manager.id
+                          && inlineMerge.keepId === c.id ? (
+                          <div
+                            data-testid="duplicate-candidate-confirm"
+                            className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 dark:bg-amber-950/20"
+                          >
+                            <p className="text-xs text-amber-900 dark:text-amber-300">
+                              Move this submission's ratings onto <strong>{c.name}</strong> and
+                              close it as a duplicate. The submission is kept and marked merged,
+                              not deleted.
+                            </p>
+                            <div className="mt-2 flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => void handleInlineMerge()}
+                                disabled={inlineMerging}
+                                data-testid="duplicate-candidate-merge-confirm"
+                                className="rounded-md bg-[#2e0562] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2e0562]/90 disabled:opacity-50"
+                              >
+                                {inlineMerging ? "Merging..." : "Merge"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setInlineMerge(null)}
+                                disabled={inlineMerging}
+                                className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent/10 disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
                             </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                          </div>
+                        ) : null
+                      )}
+                    />
 
+                    {/*
+                      THE SEARCHES THAT MADE THIS, as cards inside this card.
+
+                      For a candidate they are what it is built from. For a submission they appear
+                      when searches independently built the same person: that candidate is not a
+                      second row in the queue, it is this row's provenance, and this is where the
+                      question "why does this exist" is actually asked.
+                    */}
+                    {(() => {
+                      const from = isCandidate
+                        ? raw
+                        : candidateForManager.get(Number(manager.id));
+                      const searches = from?.observations ?? [];
+                      if (!from || searches.length === 0) return null;
+                      return (
+                        <div className="mb-4 space-y-3" data-testid="queue-card-searches">
+                          <SearchList
+                            observations={searches}
+                            chosen={splitChosen[from.id] ?? []}
+                            onChoose={(next) =>
+                              setSplitChosen({ ...splitChosen, [from.id]: next })}
+                          />
+                          <button
+                            type="button"
+                            data-testid="candidate-detail-toggle"
+                            onClick={() => (discovery.open?.id === from.id
+                              ? discovery.closeCandidate()
+                              : void discovery.openCandidate(from.id))}
+                            className="text-sm font-medium text-primary hover:underline"
+                          >
+                            {discovery.open?.id === from.id
+                              ? "Hide what was found and decided"
+                              : "What was found, and every decision"}
+                          </button>
+                          {discovery.open?.id === from.id && (
+                            <CandidateDetail
+                              candidate={discovery.open}
+                              busy={discovery.busy}
+                              onClose={discovery.closeCandidate}
+                              ask={discovery.ask}
+                              showPrimaryActions={false}
+                              onAct={(path, body, done) =>
+                                discovery.act(from.id, path, body, done)}
+                            />
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/*
+                      THE SAME ROW OF BUTTONS, IN THE SAME PLACE, SAYING THE TRUE THING.
+
+                      Approving a submission releases a manager row that already exists; publishing
+                      a candidate creates one. They are not the same act and must not share a word,
+                      but they are the same decision in the same position, so the row is identical
+                      in shape.
+                    */}
                     <div className="flex gap-3">
+                      {isCandidate ? (<>
+                      <button
+                        disabled={discovery.busy}
+                        data-testid="discovery-publish"
+                        onClick={() => void discovery.act(raw.id, "publish",
+                          { revision: raw.revision, note: discovery.ask("Why publish this?") },
+                          "Published.")}
+                        className="flex items-center gap-2 rounded-lg bg-[#2e0562] px-4 py-2 text-sm font-medium text-white hover:bg-[#2e0562]/90 transition-colors disabled:opacity-50"
+                      >
+                        <CheckCircle size={16} />
+                        Publish
+                      </button>
+                      <button
+                        disabled={discovery.busy}
+                        data-testid="discovery-dismiss"
+                        onClick={() => void discovery.act(raw.id, "dismiss",
+                          { revision: raw.revision, note: discovery.ask("Why dismiss this?") },
+                          "Dismissed.")}
+                        className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent/10 transition-colors disabled:opacity-50"
+                      >
+                        <XCircle size={16} />
+                        Dismiss
+                      </button>
+                      <button
+                        disabled={discovery.busy || (splitChosen[raw.id]?.length ?? 0) === 0}
+                        data-testid="discovery-split"
+                        onClick={() => void discovery.act(raw.id, "split",
+                          { observationIds: splitChosen[raw.id] ?? [] },
+                          "Split out, and this one is held.")}
+                        title={(splitChosen[raw.id]?.length ?? 0) === 0
+                          ? "Tick the searches that are about somebody else"
+                          : undefined}
+                        className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent/10 transition-colors disabled:opacity-50"
+                      >
+                        <GitMerge size={16} />
+                        Split out {splitChosen[raw.id]?.length ?? 0}
+                      </button>
+                      </>) : (<>
                       <button
                         onClick={() => setConfirmAction({ type: "approve-manager", id: String(manager.id), label: manager.name })}
                         className="flex items-center gap-2 rounded-lg bg-[#2e0562] px-4 py-2 text-sm font-medium text-white hover:bg-[#2e0562]/90 transition-colors"
@@ -1867,10 +2183,13 @@ export default function Admin() {
                         <XCircle size={16} />
                         Reject
                       </button>
+                      </>)}
                     </div>
                   </div>
-                ))
+                  );
+                })
               )}
+              </section>
             </div>
           )}
 
@@ -1960,18 +2279,6 @@ export default function Admin() {
             and shown with counts, because a spelling fifty people use is a different proposition
             from one somebody typed once.
           */}
-          {activeTab === "discovery" && (
-            <div className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                Who visitors have been searching for, reconstructed from their searches. Nothing
-                here is a manager row yet, so nothing here is public. The three lists separate what
-                needs a person from what the pipeline is still working on, which is the measurement
-                this replaces one undifferentiated queue with.
-              </p>
-              <AiProcessingToggle />
-              <DiscoveryQueue />
-            </div>
-          )}
 
           {activeTab === "job-titles" && (
             <div className="space-y-4">
@@ -2032,7 +2339,7 @@ export default function Admin() {
                   <div key={manager.id} className="rounded-2xl border border-border bg-background p-6 shadow-sm">
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0 flex-1">
-                        {editingManagerId === manager.id ? (
+                        {editingManagerId === String(manager.id) ? (
                           <div className="space-y-2">
                             <input
                               value={editingName}
@@ -2102,9 +2409,24 @@ export default function Admin() {
                         ) : (
                           <div>
                             <div className="flex items-center gap-2">
+                              {/*
+                                The employer's mark, through the one shared chain. The projection
+                                behind this queue now selects the company's own logo_url and
+                                prefers it over the manager row's snapshot, which is what fixed
+                                the guessed-logo bug on public profiles; this is the admin side of
+                                the same fact, so a moderator sees the mark the public will see.
+                                Purely additive to the row: the queue's order is the server's.
+                              */}
+                              <CompanyLogoImg
+                                company={manager.company}
+                                logoUrl={(manager as any).companyLogoUrl ?? (manager as any).logoUrl ?? undefined}
+                                from={manager}
+                                sizeClass="h-7 w-7"
+                                eager
+                              />
                               <h3 className="text-lg font-bold text-foreground">{manager.name}</h3>
                               <button
-                                onClick={() => { setEditingManagerId(manager.id); setEditingName(manager.name); setEditingTitle(manager.title); editingCompany.set(manager.company, (manager as any).companyId ?? undefined, (manager as any).logoUrl ?? undefined); setEditingCompanyLogo({ url: (manager as any).logoUrl ?? undefined, forName: manager.company }); setEditingLocation(adminLocationOf(manager)); setEditingLocationOpen(false); }}
+                                onClick={() => { setEditingManagerId(String(manager.id)); setEditingName(manager.name); setEditingTitle(manager.title); editingCompany.set(manager.company, (manager as any).companyId ?? undefined, (manager as any).logoUrl ?? undefined); setEditingCompanyLogo({ url: (manager as any).logoUrl ?? undefined, forName: manager.company }); setEditingLocation(adminLocationOf(manager)); setEditingLocationOpen(false); }}
                                 aria-label="Edit manager"
                                 className="rounded p-0.5 text-muted-foreground hover:text-foreground hover:bg-accent/20 transition-colors"
                               >
@@ -2114,6 +2436,81 @@ export default function Admin() {
                             <p className="text-sm text-muted-foreground">
                               {manager.title} at {manager.company}
                             </p>
+                            {/*
+                              ANOTHER LIVE PROFILE THAT LOOKS LIKE THIS ONE.
+
+                              findLiveLookalikes always matched published profiles on the far side,
+                              but the only caller passed PENDING ids - so "does this live profile
+                              duplicate another live profile" was asked nowhere, which is the
+                              population duplicate detection is for. Two live profiles for one
+                              person both collect ratings and split that person's average, and each
+                              looks perfectly reasonable alone.
+
+                              SMALLER THAN THE PENDING PANEL, and deliberately not the same
+                              control. Absorbing a submission that was never public is one
+                              decision; merging two published profiles, each with ratings and
+                              URLs people may have shared, is another with different consequences.
+                              So this offers the look and sends the decision to the Merge tab,
+                              which is built for it and carries its own preview.
+                            */}
+                            {Array.isArray((manager as any).duplicateCandidates)
+                              && (manager as any).duplicateCandidates.length > 0 && (
+                              <div
+                                data-testid="live-duplicate-candidates"
+                                className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 dark:bg-amber-950/20"
+                              >
+                                <p className="mb-1.5 text-xs font-semibold text-amber-900 dark:text-amber-300">
+                                  May duplicate another live profile
+                                </p>
+                                <div className="space-y-1.5">
+                                  {(manager as any).duplicateCandidates.map((c: any) => (
+                                    <div
+                                      key={c.id}
+                                      data-testid="live-duplicate-candidate"
+                                      className="flex items-start justify-between gap-3 rounded-md border border-border bg-background p-2"
+                                    >
+                                      <div className="min-w-0 flex-1">
+                                        <p className="truncate text-sm font-medium text-foreground">{c.name}</p>
+                                        <p className="truncate text-xs text-muted-foreground">
+                                          {[c.title, c.company].filter(Boolean).join(" at ")}
+                                        </p>
+                                        <p className="mt-0.5 text-xs text-muted-foreground">
+                                          {c.reviewsCount} rating{c.reviewsCount === 1 ? "" : "s"}
+                                          {" \u00b7 "}
+                                          {c.nameDistance === 0
+                                            ? "same spelling"
+                                            : `${c.nameDistance} character${c.nameDistance === 1 ? "" : "s"} different`}
+                                          {c.approvalStatus === "ghost" ? " \u00b7 auto-created" : ""}
+                                        </p>
+                                      </div>
+                                      <div className="flex shrink-0 flex-col items-end gap-1.5">
+                                        {/* By id, not slug: /manager/:id is the legacy numeric
+                                            route and redirects to the canonical URL itself. A slug
+                                            here asks for a manager whose id is a word. */}
+                                        <a
+                                          href={`/manager/${c.id}`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          data-testid="live-duplicate-open"
+                                          className="rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent/10"
+                                        >
+                                          Open profile
+                                        </a>
+                                        <button
+                                          type="button"
+                                          data-testid="live-duplicate-merge"
+                                          onClick={() => setActiveTab("merge")}
+                                          className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-accent/10"
+                                        >
+                                          <GitMerge size={12} aria-hidden="true" />
+                                          Merge tool
+                                        </button>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                             {/*
                               ON ITS OWN LINE, not inside the sentence above.
 

@@ -38,14 +38,24 @@ const CANDIDATE = {
   lockedAction: null,
   expiresAt: "2027-03-01T00:00:00Z",
   createdAt: "2026-12-01T00:00:00Z",
+  /*
+    THE SEARCHES ARRIVE WITH THE LIST. The card draws one collapsed row per contributing search
+    without being opened, so a queue of fifty does not pay for fifty detail requests to show
+    something nobody has clicked.
+  */
+  observations: [
+    { id: 101, kind: "search_submitted", fieldsBorne: ["name", "company"],
+      observedAt: "2026-12-01T10:00:00Z", payloadExpired: false,
+      payload: { name: "Alan Smith", company: "Acme Corp", title: "Manager", country: "CA" } },
+    { id: 102, kind: "snapshot", fieldsBorne: ["title"],
+      observedAt: "2026-11-20T10:00:00Z", payloadExpired: true, payload: null },
+  ],
+  matchedPendingManagerId: null,
+  matchedLiveManagerId: null,
 };
 
 const DETAIL = {
   ...CANDIDATE,
-  observations: [
-    { id: 101, kind: "search_submitted", fieldsBorne: ["name", "company"], observedAt: "2026-12-01T10:00:00Z", payloadExpired: false },
-    { id: 102, kind: "snapshot",         fieldsBorne: ["title"],           observedAt: "2026-11-20T10:00:00Z", payloadExpired: true },
-  ],
   evidence: [
     {
       id: 501, claimKind: "person_at_company", outcome: "supports",
@@ -114,31 +124,125 @@ async function openQueue(page: any, opts: Parameters<typeof mockDiscovery>[1] = 
   await mockAdminPage(page);
   const recorder = await mockDiscovery(page, opts);
   await page.goto("/admin");
-  await page.getByTestId("admin-tab-discovery").click();
-  await expect(page.getByTestId("discovery-queue")).toBeVisible({ timeout: 10_000 });
+  /*
+    NO TAB CLICK, AND NOTHING TO OPEN. Discovery had its own tab, then its own section; it is now
+    rows of the pending queue itself, which is the default tab. A candidate is a card in that list
+    from the moment the page settles, with its decision buttons on it, exactly as a submission is.
+  */
+  await expect(page.getByTestId("queue-card-candidate")).toBeVisible({ timeout: 10_000 });
   return recorder;
 }
 
+/**
+ * Opens the panel holding what was found and what has been decided.
+ *
+ * Publish, Dismiss and "already on the site" are on the card, because they are the decision and
+ * needing to expand a row before taking it is the difference in feel the one-list consolidation
+ * removed. Combining, splitting and holding are in here, because nobody should do those without
+ * having read the row.
+ */
+async function openDetail(page: any) {
+  await page.getByTestId("candidate-detail-toggle").click();
+  await expect(page.getByTestId("discovery-detail")).toBeVisible();
+}
+
 test.describe("discovery admin queue", () => {
-  test("three lists, with the one number worth putting beside them", async ({ page }) => {
+  /**
+   * ONE LIST, AND NO LISTS BESIDE IT.
+   *
+   * Asked for in capitals after discovery was given its own section above the submissions:
+   * "I told you these need to be integrated INTO the pending queue. Not sitting on top of it as a
+   * separate LIST." And then, about the other two: "I do not see ANY POINT in seeing an awaiting
+   * list when there is genuinely NO ACTION I CAN TAKE", and "if it is resolved WHY DO I NEED TO
+   * KEEP LOOKING AT IT?"
+   *
+   * Neither has an act on it, and a queue is a list of decisions. The endpoints still serve both,
+   * so nothing that reads them has lost anything; the surface simply no longer offers them.
+   */
+  test("one list, with no awaiting or resolved lists beside it", async ({ page }) => {
     await openQueue(page);
 
-    await expect(page.getByTestId("discovery-tab-needs-you")).toBeVisible();
-    await expect(page.getByTestId("discovery-tab-awaiting")).toBeVisible();
-    await expect(page.getByTestId("discovery-tab-resolved")).toBeVisible();
-    await expect(page.getByTestId("discovery-needs-you-total")).toHaveText("1");
+    await expect(page.getByTestId("discovery-tab-needs-you")).toHaveCount(0);
+    await expect(page.getByTestId("discovery-tab-awaiting")).toHaveCount(0);
+    await expect(page.getByTestId("discovery-tab-resolved")).toHaveCount(0);
+    await expect(page.getByTestId("admin-tab-discovery")).toHaveCount(0);
 
     /*
-      AWAITING IS NOT A TASK LIST. The pipeline is still on those, and nine of them sitting in
-      "needs you" is exactly the false reading the three lists exist to remove.
+      AND NO COUNTERS. The strip above the list read "needing you: 3 / 11 still being worked out /
+      escalation 0": the first is the length of the list beneath it, the second counts the queue
+      just removed for having no action, and the third is a measure of the pipeline rather than
+      anything an operator decides about.
     */
-    await page.getByTestId("discovery-tab-awaiting").click();
-    await expect(page.getByTestId("discovery-empty")).toBeVisible();
+    await expect(page.getByTestId("discovery-headline")).toHaveCount(0);
+    await expect(page.getByTestId("discovery-needs-you-total")).toHaveCount(0);
+  });
+
+  /**
+   * A candidate is a card in the queue, in the submissions' own card, saying where it came from.
+   *
+   * "These should appear as the SAME STYLE as the already EXISTING PENDING MANAGERS. ITS THE SAME
+   * THING. THEY ARE PENDING MANAGERS REQUIRING REVIEW." It is literally the same card now: the
+   * adapter turns a candidate into the shape that card consumes, so there is one implementation
+   * and no second one to drift.
+   */
+  test("a candidate is a card in the queue, marked as consolidated", async ({ page }) => {
+    await openQueue(page);
+
+    const card = page.getByTestId("queue-card-candidate");
+    await expect(card).toContainText("Alan Smith");
+    await expect(card.getByTestId("candidate-provenance")).toContainText("Consolidated from");
+    await expect(card).toContainText("Consolidated");
+    /* The decision is on the card, not behind a disclosure. */
+    await expect(card.getByTestId("discovery-publish")).toBeVisible();
+    await expect(card.getByTestId("discovery-dismiss")).toBeVisible();
+  });
+
+  /**
+   * The searches that built it, each its own drop-down, inside the card.
+   *
+   * "Below the consolidated view, there should be individual cards I can drop down showing me the
+   * info I need regarding that search." And several at once: "there needs to be the ability to
+   * show more than one of them within that one card", so each row owns its own open state and two
+   * spellings can be read side by side.
+   */
+  test("each contributing search is its own drop-down, showing what it said", async ({ page }) => {
+    await openQueue(page);
+
+    const searches = page.getByTestId("search-card");
+    await expect(searches).toHaveCount(2);
+    /* Collapsed, so what it said is not on screen yet. */
+    await expect(page.getByTestId("search-text")).toHaveCount(0);
+
+    await searches.first().click();
+    await expect(page.getByTestId("search-text")).toContainText("Acme Corp");
+
+    /* The second opens without closing the first. */
+    await searches.nth(1).click();
+    await expect(page.getByTestId("search-text-expired")).toBeVisible();
+    await expect(page.getByTestId("search-text")).toBeVisible();
+  });
+
+  /**
+   * A candidate that is already a pending submission is not a second row.
+   *
+   * "Whatever manager is there should not exist twice now in our pending queue going forward,
+   * right? Just once." The server decides the match; the queue folds the candidate into that
+   * submission's card as its provenance rather than listing the same person twice.
+   */
+  test("a candidate matched to a pending submission is not listed separately", async ({ page }) => {
+    await mockAdminPage(page);
+    await mockDiscovery(page, {
+      candidates: [{ ...CANDIDATE, matchedPendingManagerId: 4242 }],
+    });
+    await page.goto("/admin");
+    /* The queue itself has settled: the submissions section is on screen. */
+    await expect(page.getByTestId("admin-queue-pending")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId("queue-card-candidate")).toHaveCount(0);
   });
 
   test("a candidate opens with its fields, provenance, evidence and decisions", async ({ page }) => {
     await openQueue(page);
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     const detail = page.getByTestId("discovery-detail");
     await expect(detail).toBeVisible({ timeout: 10_000 });
@@ -158,7 +262,7 @@ test.describe("discovery admin queue", () => {
    */
   test("evidence says which rows count as support and which do not", async ({ page }) => {
     await openQueue(page);
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     await expect(page.getByTestId("discovery-evidence-501")).toContainText("counts as support");
     await expect(page.getByTestId("discovery-evidence-502")).toContainText("does not count");
@@ -168,20 +272,20 @@ test.describe("discovery admin queue", () => {
 
   test("the seven-day limit is shown rather than hidden", async ({ page }) => {
     await openQueue(page);
-    await page.getByTestId("discovery-candidate-7").click();
 
     /*
-      The membership row outlives the payload by design. The card can say how many observations
-      built the candidate and which fields each bore on, and cannot say what any of them said -
-      and an operator reading a candidate with no visible text needs to be told which of those
-      two it is looking at.
+      The membership row outlives the payload by design. The card can say that a search happened,
+      when, and which fields it bore on, and cannot say what it said - and an operator opening a
+      search and finding it empty needs to be told which of those two they are looking at, or an
+      empty panel reads as a bug.
     */
-    await expect(page.getByTestId("discovery-detail")).toContainText("text expired");
+    await page.getByTestId("search-card").nth(1).click();
+    await expect(page.getByTestId("search-text-expired")).toContainText("deleted after seven days");
   });
 
   test("every action carries the revision the operator was looking at", async ({ page }) => {
     const recorder = await openQueue(page);
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     page.on("dialog", (d) => d.accept("looks right"));
     await page.getByTestId("discovery-dismiss").click();
@@ -200,7 +304,7 @@ test.describe("discovery admin queue", () => {
    */
   test("a conflict says so and reloads instead of leaving a stale screen", async ({ page }) => {
     await openQueue(page, { conflictOn: "publish" });
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     page.on("dialog", (d) => d.accept("publishing"));
     await page.getByTestId("discovery-publish").click();
@@ -211,10 +315,16 @@ test.describe("discovery admin queue", () => {
 
   test("split is refused until observations are chosen, then names them", async ({ page }) => {
     const recorder = await openQueue(page);
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     // A split that moves nothing is a lock, so the control is not offered until something is ticked.
+    /*
+      THE CHECKBOX LIVES INSIDE THE SEARCH IT BELONGS TO, so the search has to be opened before it
+      can be ticked. That is the point of the control: saying "this one is about somebody else"
+      means having read that one.
+    */
     await expect(page.getByTestId("discovery-split")).toBeDisabled();
+    await page.getByTestId("search-card").nth(1).click();
 
     await page.getByTestId("discovery-observation-102").check();
     await expect(page.getByTestId("discovery-split")).toBeEnabled();
@@ -226,7 +336,7 @@ test.describe("discovery admin queue", () => {
 
   test("associating asks which manager and sends it with the revision", async ({ page }) => {
     const recorder = await openQueue(page);
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     page.on("dialog", (d) => d.accept("909"));
     await page.getByTestId("discovery-associate").click();
@@ -243,7 +353,7 @@ test.describe("discovery admin queue", () => {
       candidates: [{ ...CANDIDATE, state: "combined", combinedIntoCandidateId: 9 }],
       detail: combined,
     });
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     await expect(page.getByTestId("discovery-combine")).toHaveCount(0);
     await page.getByTestId("discovery-uncombine").click();
@@ -253,7 +363,7 @@ test.describe("discovery admin queue", () => {
 
   test("holding a candidate and handing it back are the same control", async ({ page }) => {
     const recorder = await openQueue(page);
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
 
     page.on("dialog", (d) => d.accept("mine for now"));
     await page.getByTestId("discovery-lock").click();
@@ -264,7 +374,7 @@ test.describe("discovery admin queue", () => {
       candidates: [{ ...CANDIDATE, state: "admin_locked", lockedBy: "an-admin", lockedAction: "held" }],
       detail: held,
     });
-    await page.getByTestId("discovery-candidate-7").click();
+    await openDetail(page);
     await expect(page.getByTestId("discovery-lock")).toHaveCount(0);
     await page.getByTestId("discovery-unlock").click();
     await expect.poll(() => second.posted.map((p) => p.path)).toContain("unlock");
@@ -277,10 +387,32 @@ test.describe("discovery admin queue", () => {
    * requires an admin independently - which is the boundary that matters, because a hidden button
    * is not a gate.
    */
-  test("an ordinary signed-in user does not get the discovery tab", async ({ page }) => {
+  test("an ordinary signed-in user does not get the discovery queue", async ({ page }) => {
     await mockAdminPage(page, { user: { ...MOCK_USER, role: "user" } as any });
     await page.goto("/admin");
 
-    await expect(page.getByTestId("admin-tab-discovery")).toHaveCount(0);
+    /*
+      THE CARDS, not the old tab or the old section. Asserting either of those is absent would
+      now pass for everybody, admins included, because both were removed when discovery became
+      rows of the pending queue - and a test that passes for the wrong reason is worse than none.
+    */
+    await expect(page.getByTestId("queue-card-candidate")).toHaveCount(0);
+    await expect(page.getByTestId("admin-queue-pending")).toHaveCount(0);
+  });
+
+  /**
+   * ONE QUEUE, ONE LIST, BOTH KINDS OF ROW IN IT.
+   *
+   * There were two places to look for the same kind of work, then one place with two lists in it,
+   * and both were wrong for the same reason: which internal table a row came out of is the code's
+   * problem, not the operator's. A candidate and a submission are one question - does this person
+   * get a profile - and they are now one list of one card.
+   */
+  test("submissions and candidates are rows of one list", async ({ page }) => {
+    await openQueue(page);
+
+    await expect(page.getByTestId("admin-queue-pending")).toBeVisible();
+    await expect(page.getByTestId("admin-queue-discovery")).toHaveCount(0);
+    await expect(page.getByTestId("queue-card-candidate")).toBeVisible();
   });
 });

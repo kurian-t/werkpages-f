@@ -51,6 +51,64 @@ const suggestions = (page: any) =>
 const addRow = (page: any) => page.getByRole("option").filter({ hasText: "Not listed?" });
 
 test.describe("Offering spellings other people already used", () => {
+  /**
+   * THE EXACT MATCH IS IN THE LIST, AND IT IS SELECTABLE.
+   *
+   * Reported directly: typing a title the catalogue already holds offered nothing to click.
+   * The control filtered out any suggestion identical to what had been typed, as "noise" - and
+   * for the one title that matters most it left an empty dropdown.
+   *
+   * "Manager" is that title. It is the commonest on the site and the fallback this product writes
+   * itself, so the person typing it got no row, no confirmation it existed, and no way to file
+   * their rating under the catalogued spelling - while a rarer title they half-typed offered a
+   * tidy row to click.
+   *
+   * First, not merely present: it is the best answer by definition and must not sit under four
+   * partial ones.
+   */
+  test("a title the catalogue already holds is offered, first, and can be picked", async ({ page }) => {
+    await openForm(page, [
+      { title: "Managing Director", normalized: "managing director", usageCount: 12 },
+      { title: "Manager",           normalized: "manager",           usageCount: 980 },
+    ]);
+
+    await title(page).fill("Manager");
+
+    await expect(suggestions(page).first()).toHaveText(/^Manager$/);
+    await expect(suggestions(page)).toHaveCount(2);
+
+    /*
+      And picking it files the title, which is the half that proves it is a real option rather
+      than a label that happens to be rendered.
+
+      READ OFF THE COLLAPSED LINE, not the input. TitleField closes itself when focus leaves it,
+      and a pick is the thing that takes focus away, so by the time the value has landed the
+      input is gone and the card is showing it. Asserting on `input[name="title"]` here reports
+      "element not found" and reads as the pick having failed, which is how this test first
+      looked like a defect in the control.
+    */
+    await suggestions(page).first().click();
+    await expect(page.getByTestId("addboss-title-value")).toHaveText("Manager");
+  });
+
+  /**
+   * ...and the create row is still suppressed for it.
+   *
+   * Offering "Not listed? Add Manager" beside a listed Manager would invite somebody to add a
+   * second catalogue entry for a title that is already there, which is the duplication the
+   * catalogue exists to prevent. The exact row being present is what the suppression now keys on.
+   */
+  test("a title the catalogue holds is not also offered as something to create", async ({ page }) => {
+    await openForm(page, [
+      { title: "Manager", normalized: "manager", usageCount: 980 },
+    ]);
+
+    await title(page).fill("Manager");
+
+    await expect(suggestions(page)).toHaveCount(1);
+    await expect(addRow(page)).toHaveCount(0);
+  });
+
   test("one character is not enough to ask on", async ({ page }) => {
     /*
       Two-character floor plus a debounce. A request per keystroke from the first one would mean
