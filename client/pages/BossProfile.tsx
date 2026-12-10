@@ -2303,9 +2303,53 @@ export default function BossProfile() {
     if (data.modalRatings)         setModalRatings(data.modalRatings);
     if (data.reviewAttested != null) setReviewAttested(data.reviewAttested);
     if (data.generatedName)        setGeneratedName(data.generatedName);
-    if (data.reviewWorkedFrom)     setReviewWorkedFrom(data.reviewWorkedFrom);
-    if (data.reviewWorkedUntil)    setReviewWorkedUntil(data.reviewWorkedUntil);
-    if (data.reviewCurrentlyWorking != null) setReviewCurrentlyWorking(data.reviewCurrentlyWorking);
+    /*
+      A RESTORED PERIOD MUST BE ONE THE CONTROLS CAN SHOW.
+
+      This is the ONLY writer of the period that is not the control itself - the other three call
+      sites set it empty - so a month or year the selects cannot display can only have arrived
+      here. And a <select> whose value matches no <option> renders BLANK while the state holds
+      the value, which is the production report exactly: From showing nothing, while
+      WorkTimelineFields emitted "Add a 'To' date or check 'Current' to mark this as ongoing" -
+      a message it only produces when isFilled(from) is TRUE.
+
+      From there the rest follows. isFilled true means Current is no longer disabled, so it can
+      be ticked; ticked with a from the form believes in means the period validates; and Next
+      goes solid over two date fields that look empty, because they are empty on screen and full
+      in memory.
+
+      So the values are checked against the lists the control actually offers - months are
+      zero-padded "01".."12" and the years are a fixed window - and anything else is dropped. An
+      unreadable date is not a date, and keeping it is what put the form into a state nobody
+      could see or correct.
+    */
+    const readable = (v: any): { month: string; year: string } => {
+      const month = String(v?.month ?? "");
+      const year  = String(v?.year ?? "");
+      const known = MONTHS.some((m) => m.value === month) && YEARS.includes(year);
+      return known ? { month, year } : { month: "", year: "" };
+    };
+    if (data.reviewWorkedFrom)     setReviewWorkedFrom(readable(data.reviewWorkedFrom));
+    if (data.reviewWorkedUntil)    setReviewWorkedUntil(readable(data.reviewWorkedUntil));
+    /*
+      A RESTORED DRAFT MUST NOT ASSERT SOMETHING THE FORM WOULD NOT LET ANYBODY TYPE.
+
+      Reported from production with a screenshot: "Current" ticked while "From" was empty, which
+      the controls themselves forbid - Current is disabled until a From is given, and taking the
+      From away again clears it. This is the one place that writes the period without going
+      through those controls, and it restored the two fields independently, so any draft holding
+      that pair put it straight back on screen.
+
+      Ongoing SINCE WHEN is the whole content of the claim. Without a start it says nothing, and
+      it leaves the step in a state whose only route out is to notice that an unrelated-looking
+      checkbox has to be cleared first. Dropped rather than kept, because a start nobody gave
+      cannot be invented and the reader still has their answer in front of them to give again.
+    */
+    const restoredFrom = data.reviewWorkedFrom ? readable(data.reviewWorkedFrom) : reviewWorkedFrom;
+    const hasFrom = !!restoredFrom.month && !!restoredFrom.year;
+    if (data.reviewCurrentlyWorking != null) {
+      setReviewCurrentlyWorking(hasFrom && data.reviewCurrentlyWorking);
+    }
     if (data.reviewManagerCompany != null)   setReviewManagerCompany(data.reviewManagerCompany);
     if (data.reviewManagerTitle != null)     setReviewManagerTitle(data.reviewManagerTitle);
     if (data.reviewManagerStatus != null)    setReviewManagerStatus(data.reviewManagerStatus);
