@@ -1,6 +1,6 @@
 import API_BASE from "@/lib/api";
 import {
-  useDiscoveryWork, CandidateDetail, SearchList,
+  useDiscoveryWork, CandidateDetail, SearchList, RoleTrajectory,
 } from "@/components/admin/DiscoveryQueue";
 import { DuplicateMatches } from "@/components/admin/DuplicateMatches";
 import { AiProcessingToggle } from "@/components/admin/AiProcessingToggle";
@@ -2079,6 +2079,23 @@ export default function Admin() {
                         ) : null
                       )}
                     />
+
+                    {/*
+                      THE TRAJECTORY, at the top of the card under the consolidated values, which
+                      is where it was asked to be. Only roles marked real are published, and
+                      publication writes them into career history in the same transaction as the
+                      manager - so the card and the result are the same thing, which is the whole
+                      of "I don't want surprises once I approve".
+                    */}
+                    {isCandidate && (raw.roles?.length ?? 0) > 0 && (
+                      <RoleTrajectory
+                        roles={raw.roles}
+                        busy={discovery.busy}
+                        onEdit={(roleId, change) =>
+                          void discovery.editRole(raw.id, roleId, change)}
+                        onReorder={(roleIds) => void discovery.reorderRoles(raw.id, roleIds)}
+                      />
+                    )}
 
                     {/*
                       THE SEARCHES THAT MADE THIS, as cards inside this card.

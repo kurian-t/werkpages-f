@@ -351,3 +351,94 @@ test.describe("When suggestions are unavailable", () => {
     await expect(options(page)).toHaveCount(0);
   });
 });
+
+/**
+ * THE LIST MUST NOT COVER THE FIELD IT BELONGS TO.
+ *
+ * Reported with a screenshot: typing a job title in the add-manager modal put the suggestions
+ * directly over the title input, so you could not see what you were typing. The same complaint had
+ * already been made about the company field ("the drop down for the company overlaps the typed
+ * company name").
+ *
+ * <h2>Why it happened, and why no existing test saw it</h2>
+ *
+ * The list is portalled to the body and positioned against the field's measured rectangle. It was
+ * measured when the list opened and re-measured only on scroll and on window resize. Inside a
+ * modal the anchor MOVES for neither reason - the dialog animates in, a step changes height, a
+ * validation line appears above the field - and the list stayed where it was first put while the
+ * field slid underneath it.
+ *
+ * Every other test here asserts what the list CONTAINS and what clicking it does, which is
+ * unaffected by where it is drawn. Geometry needs a real browser doing real layout, which is why
+ * this one reads boxes rather than text.
+ */
+test.describe("Where the suggestions are drawn", () => {
+  test("the list never covers the field being typed into", async ({ page }) => {
+    await openForm(page);
+    await title(page).click();
+    await title(page).fill("Engineering");
+    await expect(suggestions(page).first()).toBeVisible();
+
+    /* Let any entry animation and re-layout settle, which is exactly when it used to go wrong. */
+    await page.waitForTimeout(400);
+
+    const field = await title(page).boundingBox();
+    const list  = await page.getByRole("listbox").boundingBox();
+    expect(field, "the title field should be on screen").not.toBeNull();
+    expect(list, "the suggestion list should be on screen").not.toBeNull();
+
+    /*
+      Below the field or above it - either is fine and both are used, depending on the room there
+      is. What is never acceptable is the two overlapping, which is what covering means.
+    */
+    const clearlyBelow = list!.y >= field!.y + field!.height - 1;
+    const clearlyAbove = list!.y + list!.height <= field!.y + 1;
+    expect(clearlyBelow || clearlyAbove,
+      `the list (y ${list!.y} to ${list!.y + list!.height}) overlaps the title field `
+      + `(y ${field!.y} to ${field!.y + field!.height})`).toBe(true);
+  });
+
+  /**
+   * And it follows the field when the field moves.
+   *
+   * The fix re-measures while the list is open rather than only on scroll and resize. Growing
+   * something above the field moves it without firing either event, which is the real case: a
+   * modal settling, a step changing height, an error line appearing.
+   */
+  test("the list follows the field when something above it grows", async ({ page }) => {
+    await openForm(page);
+    await title(page).click();
+    await title(page).fill("Engineering");
+    await expect(suggestions(page).first()).toBeVisible();
+
+    const before      = await page.getByRole("listbox").boundingBox();
+    const fieldBefore = await title(page).boundingBox();
+
+    /* Push the field down, firing neither scroll nor resize. */
+    await page.evaluate(() => {
+      const input = document.querySelector('input[name="title"]') as HTMLElement | null;
+      const form  = input?.closest("form") ?? input?.parentElement;
+      const spacer = document.createElement("div");
+      spacer.style.height = "160px";
+      spacer.setAttribute("data-testid", "layout-shift-spacer");
+      form?.prepend(spacer);
+    });
+    await page.waitForTimeout(400);
+
+    const field = await title(page).boundingBox();
+    /*
+      The premise first. If the field did not move this test proves nothing about the list, and
+      would pass for the wrong reason on any future layout where that injection stops working.
+    */
+    expect(field!.y, "the field should have been pushed down by the spacer")
+      .toBeGreaterThan(fieldBefore!.y + 100);
+
+    const after = await page.getByRole("listbox").boundingBox();
+    expect(after!.y, "the list should have followed the field").not.toBe(before!.y);
+
+    const clearlyBelow = after!.y >= field!.y + field!.height - 1;
+    const clearlyAbove = after!.y + after!.height <= field!.y + 1;
+    expect(clearlyBelow || clearlyAbove,
+      "the list stayed where it was put while the field moved out from under it").toBe(true);
+  });
+});

@@ -4,6 +4,9 @@ import { toast } from "sonner";
 import API_BASE from "@/lib/api";
 import { CompanyLogoImg } from "@/components/ManagerCard";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import {
+  WorkTimelineFields, MonthYear, EMPTY_MONTH_YEAR, isFilled,
+} from "@/components/ManagerFormFields";
 
 /**
  * The manager-discovery admin surface.
@@ -70,6 +73,30 @@ export interface Candidate {
   */
   matchedPendingManagerId?: number | null;
   matchedLiveManagerId?: number | null;
+  roles?: CandidateRole[];
+}
+
+/**
+ * One employment the searches describe, which is a GROUP of searches and not a search.
+ *
+ * <p>"There may be many searches for each different role", so a role is keyed on the employer and
+ * title and {@code searchIds} says which searches landed on it.
+ *
+ * <p>{@code dateSource} travels with the dates on purpose. "Search does not ever add dates", so a
+ * period is either unknown, something a page stated, or something a person decided, and a card
+ * that cannot tell those apart invites somebody to approve a guess.
+ */
+export interface CandidateRole {
+  id: number;
+  company: string;
+  title: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  dateSource: "unknown" | "evidence" | "admin";
+  ordinal: number;
+  state: "proposed" | "accepted" | "removed";
+  searchCount: number | null;
+  searchIds?: number[];
 }
 
 export interface Observation {
@@ -251,6 +278,44 @@ export function useDiscoveryWork() {
     }
   }, [load, openCandidate]);
 
+  /**
+   * The two acts on a role: what it is, and where it sits in the order.
+   *
+   * Separate from {@link act} because a role is addressed by its own id under the candidate's,
+   * and because a reorder sends the whole list rather than one change - a partial list would
+   * leave the roles it omits sharing positions with the ones it moved.
+   */
+  const editRole = useCallback(async (
+    candidateId: number, roleId: number,
+    change: { state?: string; startDate?: string | null; endDate?: string | null },
+  ) => {
+    setBusy(true);
+    try {
+      await axios.post(
+        `${API_BASE}/api/admin/discovery/candidates/${candidateId}/roles/${roleId}`, change);
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error ?? err?.response?.data?.message
+                  ?? "That did not work.");
+    } finally {
+      setBusy(false);
+    }
+  }, [load]);
+
+  const reorderRoles = useCallback(async (candidateId: number, roleIds: number[]) => {
+    setBusy(true);
+    try {
+      await axios.post(
+        `${API_BASE}/api/admin/discovery/candidates/${candidateId}/role-order`, { roleIds });
+      await load();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error ?? err?.response?.data?.message
+                  ?? "That did not work.");
+    } finally {
+      setBusy(false);
+    }
+  }, [load]);
+
   const ask = useCallback((label: string): string | null => {
     const typed = window.prompt(label);
     return typed && typed.trim() ? typed.trim() : null;
@@ -259,6 +324,7 @@ export function useDiscoveryWork() {
   return {
     candidates, counts, needsYouTotal, loading, configured,
     open, openCandidate, closeCandidate, act, ask, busy, reload: load, metrics,
+    editRole, reorderRoles,
   };
 }
 
@@ -615,6 +681,231 @@ export function SearchList({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * THE TRAJECTORY, at the top of the card under the consolidated values.
+ *
+ * Asked for in these words: "can a consolidated view contain a career trajectory in it? What if
+ * part of consolidating the manager meant recognizing two separate roles, both of which could
+ * belong to the manager? On the admin panel I would need a way to remove a role or edit which
+ * role came before the last. Basically I don't want surprises once I approve." And then: "the
+ * roles need to exist at the top under the consolidated data."
+ *
+ * The surprise was real. A candidate held one company and one title, two employers in the
+ * searches became a conflict flag rather than two jobs, and publication wrote one manager row and
+ * no career history at all - so a second employment was discarded the instant anybody approved.
+ * Only ACCEPTED roles are published, which is what makes the card and the result the same thing.
+ *
+ * <h2>Dates</h2>
+ *
+ * "Search does not ever add dates - so AI would need to surface whatever it can within its
+ * constraints. But if it can't surface any dates, then a human has to make a call. The admin
+ * should be able to add dates on the roles." So a period is labelled with where it came from, and
+ * an unknown one says so rather than showing an empty box that looks like a missing value.
+ */
+export function RoleTrajectory({
+  roles, busy, onEdit, onReorder,
+}: {
+  roles: CandidateRole[];
+  busy: boolean;
+  onEdit: (roleId: number, change: {
+    state?: string; startDate?: string | null; endDate?: string | null;
+  }) => void;
+  onReorder: (roleIds: number[]) => void;
+}) {
+  const [editing, setEditing] = useState<number | null>(null);
+  const [from, setFrom]       = useState<MonthYear>(EMPTY_MONTH_YEAR);
+  const [until, setUntil]     = useState<MonthYear>(EMPTY_MONTH_YEAR);
+  const [current, setCurrent] = useState(false);
+
+  if (!roles || roles.length === 0) return null;
+
+  const order = roles.map((r) => r.id);
+  const move = (index: number, by: number) => {
+    const next = [...order];
+    const target = index + by;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    onReorder(next);
+  };
+
+  const periodLabel = (r: CandidateRole) => {
+    if (!r.startDate && !r.endDate) return "dates unknown";
+    /*
+      "no end recorded", NOT "present". An absent end date is the absence of a record, and this
+      platform verifies nobody's current employment; rendering it as "present" would assert
+      something nobody established. Same reason the period control has no "still there" tick.
+    */
+    const shown = `${r.startDate ?? "?"} to ${r.endDate ?? "current"}`;
+    return r.dateSource === "admin" ? `${shown} · set by an admin` : `${shown} · from a source`;
+  };
+
+  return (
+    <div className="mb-4 space-y-2" data-testid="role-trajectory">
+      <p className="text-sm font-medium text-muted-foreground">
+        Roles this person appears to have held, earliest first
+      </p>
+      {roles.map((r, i) => (
+        <div
+          key={r.id}
+          data-testid="role-row"
+          className={`rounded-lg border p-3 ${
+            r.state === "removed"
+              ? "border-border bg-muted/30 opacity-60"
+              : r.state === "accepted"
+              ? "border-emerald-300 bg-emerald-50/40"
+              : "border-border bg-background"
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-foreground">
+                {r.title || "no title given"}{r.company ? ` at ${r.company}` : ""}
+              </p>
+              <p className="text-xs text-muted-foreground" data-testid="role-period">
+                {periodLabel(r)}
+                {r.searchCount != null && (
+                  <> {"·"} {r.searchCount} search{r.searchCount === 1 ? "" : "es"}</>
+                )}
+                {r.state !== "proposed" && <> {"·"} {r.state}</>}
+              </p>
+            </div>
+            {/*
+              ORDER IS A JUDGEMENT, so it is a control and not a computed thing. Nothing in a
+              search says which job came first, and most roles have no dates at all.
+            */}
+            <div className="flex flex-shrink-0 items-center gap-1">
+              <button
+                type="button"
+                disabled={busy || i === 0}
+                data-testid="role-up"
+                onClick={() => move(i, -1)}
+                aria-label="Move earlier"
+                className="rounded border border-border px-1.5 py-0.5 text-xs disabled:opacity-40"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                disabled={busy || i === roles.length - 1}
+                data-testid="role-down"
+                onClick={() => move(i, 1)}
+                aria-label="Move later"
+                className="rounded border border-border px-1.5 py-0.5 text-xs disabled:opacity-40"
+              >
+                ↓
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="role-accept"
+              onClick={() => onEdit(r.id, { state: r.state === "accepted" ? "proposed" : "accepted" })}
+              className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-accent/10 disabled:opacity-50"
+            >
+              {r.state === "accepted" ? "Unaccept" : "This role is real"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="role-remove"
+              onClick={() => onEdit(r.id, { state: r.state === "removed" ? "proposed" : "removed" })}
+              className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-accent/10 disabled:opacity-50"
+            >
+              {r.state === "removed" ? "Put back" : "Not them"}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              data-testid="role-dates"
+              onClick={() => {
+                setEditing(editing === r.id ? null : r.id);
+                /* yyyy-mm-dd back into the month and year the selects ask for. */
+                const asMonthYear = (iso: string | null): MonthYear =>
+                  iso ? { year: iso.slice(0, 4), month: iso.slice(5, 7) } : EMPTY_MONTH_YEAR;
+                setFrom(asMonthYear(r.startDate));
+                setUntil(asMonthYear(r.endDate));
+                /*
+                  Current only when there IS a start and no end. With neither date nothing is
+                  known, and ticking current would assert an open role nobody established.
+                */
+                setCurrent(!!r.startDate && !r.endDate);
+              }}
+              className="rounded border border-border px-2 py-1 text-xs font-medium hover:bg-accent/10 disabled:opacity-50"
+            >
+              {editing === r.id ? "Cancel" : "Set dates"}
+            </button>
+          </div>
+
+          {editing === r.id && (
+            <div className="mt-2 border-t border-border pt-2">
+              {/*
+                THE SAME CONTROL EVERY CONTRIBUTION FORM USES - WorkTimelineFields, month and
+                year selects with a current option - and not a second pair of date boxes.
+
+                Asked for three times, the last time in capitals: "re-use the same date fields we
+                use on all other forms." An earlier attempt reused the MODERATION queue's control
+                instead, which is a different question asked a different way and has no current
+                option at all. This is the one on AddBoss and RateCompany.
+              */}
+              <WorkTimelineFields
+                from={from}
+                until={until}
+                current={current}
+                onFromChange={setFrom}
+                onUntilChange={setUntil}
+                onCurrentChange={setCurrent}
+                compact
+                heading="When did they hold this role?"
+                subheading="Leave it blank if nobody knows. Searches never carry dates."
+              />
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="role-dates-save"
+                  onClick={() => {
+                    /*
+                      A MONTH AND YEAR IS A DAY IN THE SCHEMA: candidate_roles holds dates, and a
+                      month is stored as its first day. The precision that was actually offered is
+                      a month, which is what these selects ask for.
+                    */
+                    const asDay = (v: MonthYear) =>
+                      isFilled(v) ? `${v.year}-${v.month}-01` : null;
+                    onEdit(r.id, {
+                      startDate: asDay(from),
+                      /* Current means no end has happened, which is an absent end date. */
+                      endDate: current ? null : asDay(until),
+                    });
+                    setEditing(null);
+                  }}
+                  className="rounded bg-[#2e0562] px-2.5 py-1 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  Save dates
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setEditing(null)}
+                  className="rounded border border-border px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      ))}
+      <p className="text-xs text-muted-foreground">
+        Only roles marked real are published. Approving writes them to this person's career
+        history in the same step, so what you see here is what goes live.
+      </p>
     </div>
   );
 }

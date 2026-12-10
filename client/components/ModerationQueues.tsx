@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { RoleAutocomplete } from "@/components/RoleAutocomplete";
+import { EmploymentPeriodFields } from "@/components/admin/EmploymentPeriodFields";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -313,55 +314,19 @@ function CorrectionForm({
             testId={`correct-title-${live.roleId}`}
           />
         </label>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <label className="block text-xs text-muted-foreground">
-            Started
-            <input
-              type="date" value={start}
-              onChange={e => setStart(e.target.value)}
-              data-testid={`correct-start-${live.roleId}`}
-              className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
-          <label className="block text-xs text-muted-foreground">
-            Ended
-            <input
-              type="date" value={end}
-              onChange={e => setEnd(e.target.value)}
-              data-testid={`correct-end-${live.roleId}`}
-              className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm"
-            />
-          </label>
-        </div>
         {/*
-          NOT a "currently employed" checkbox. The platform holds no verified statement that
-          anybody works anywhere today: employment_status is unimplemented, and a contributor's
-          still_there is their account of when THEY left. So the two things the schema can
-          actually express are offered, and nothing else is implied.
+          THE SHARED CONTROL. This block is where the product's way of asking for an employment
+          period was written, including its refusal of a "currently employed" tick; it now lives
+          in EmploymentPeriodFields so the admin trajectory asks the same question the same way
+          rather than growing a second pair of date boxes.
         */}
-        <label className="mt-2 flex items-start gap-2 text-xs text-muted-foreground">
-          <input
-            type="checkbox" checked={known}
-            onChange={e => setKnown(e.target.checked)}
-            data-testid={`correct-known-${live.roleId}`}
-            className="mt-0.5"
+        <div className="mt-2">
+          <EmploymentPeriodFields
+            idPrefix={`correct-${live.roleId}`}
+            value={{ start, end, known }}
+            onChange={(next) => { setStart(next.start); setEnd(next.end); setKnown(next.known); }}
           />
-          <span>
-            The dates are established.
-            {/*
-              DELIBERATELY NOT "still employed". An absent end date means no end date has been
-              RECORDED, which is not evidence that the person works there today. The platform
-              holds no verified statement of current employment: employment_status is
-              unimplemented, and a contributor's still_there is their account of when THEY left.
-              Saying "still running" here would assert something nobody has established.
-            */}
-            <span className="block">
-              Unchecked means the employment period is unknown. Checked with the end date left
-              blank means no end date has been recorded, which is not the same as confirming the
-              person is still employed there.
-            </span>
-          </span>
-        </label>
+        </div>
         <label className="mt-2 block text-xs text-muted-foreground">
           Why (recorded in the history, required)
           <input

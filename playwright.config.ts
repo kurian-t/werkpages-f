@@ -29,6 +29,19 @@ const LEGACY_FORM_SPECS = [
   "**/coverage-boost-5.spec.ts",
   "**/coverage-boost-6.spec.ts",
   "**/legacy-add-manager-journey.spec.ts",
+  /*
+    WRITTEN FOR THE LEGACY FLOW AND LEFT OFF THIS LIST, which is why every test in it failed.
+
+    review-form.spec.ts drives the two-step review: a location question, then the period, then the
+    stars. With VITE_ROLE_AWARE_SUBMISSION on, the modal opens on the ROLE PICKER instead, so the
+    location control it waits for is never on screen and the whole file times out.
+
+    It had been failing in the bulk suite for long enough to read as background noise, and one of
+    its tests is "Next disabled until a from-date is given" - the exact gate somebody then reported
+    as untested. A test that cannot run is worse than no test: it occupies the space where
+    somebody would have written one.
+  */
+  "**/review-form.spec.ts",
 ];
 
 /*
