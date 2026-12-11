@@ -42,6 +42,24 @@ const LEGACY_FORM_SPECS = [
     somebody would have written one.
   */
   "**/review-form.spec.ts",
+  "**/manager-form-convergence.spec.ts",
+  "**/role-typeahead-unprompted.spec.ts",
+  "**/rate-company-change.spec.ts",
+  "**/edit-review-hidden-dates.spec.ts",
+  "**/boss-profile-summary-and-sort.spec.ts",
+  "**/submit-delete.spec.ts",
+  "**/location-manual-entry.spec.ts",
+  "**/duplicate-review.spec.ts",
+  "**/company-identity.spec.ts",
+  "**/boss-profile-company-mismatch.spec.ts",
+  "**/review-submit-outcomes.spec.ts",
+  "**/review-role-menu.spec.ts",
+  "**/boss-profile-view.spec.ts",
+  "**/boss-profile-parity.spec.ts",
+  "**/review-submit-guards-and-nudge.spec.ts",
+  "**/edit-review-outcomes.spec.ts",
+  "**/contribution-loop.spec.ts",
+  "**/career-editor.spec.ts",
 ];
 
 /*

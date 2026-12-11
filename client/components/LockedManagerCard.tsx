@@ -92,6 +92,14 @@ export default function LockedManagerCard({ boss, isLoggedIn: _isLoggedIn, narro
   // from. See CLAUDE.md section 41.
   const linkTo = teaser || blurDetails || !asLink ? undefined : `/manager/${boss.id}`;
 
+  /*
+    The corner holds the top-rated pill only when the card is a real, rated, unblurred one;
+    every other case gets the locked pill. Computed once so the pill and the name's clearance
+    cannot disagree.
+  */
+  const lockedPillShown =
+    !(!teaser && !blurRating && isTopRated(boss.overallRating, boss.reviewsCount));
+
   const inner = (
     // The shared box, not this file's own copy of it. See ManagerTile.
     /*
@@ -108,10 +116,12 @@ export default function LockedManagerCard({ boss, isLoggedIn: _isLoggedIn, narro
     */
     <ManagerTile to={linkTo} tone="default" inert={!!teaser} layout={layout}
                  onNavigate={() => noteManagerSelected(boss)}>
+      {/* Which pill the corner holds, so the name below can reserve the matching width. */}
       {!teaser && !blurRating && isTopRated(boss.overallRating, boss.reviewsCount) ? (
         <TopRatedPill rating={boss.overallRating} reviewCount={boss.reviewsCount} />
       ) : (
-        <div className="absolute top-3 right-3 flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-xs font-medium text-slate-500">
+        <div data-testid="locked-pill"
+             className="absolute top-3 right-3 flex items-center gap-1 rounded-full bg-slate-100 border border-slate-200 px-2 py-0.5 text-xs font-medium text-slate-500">
           <Lock size={10} />
           {narrowSearch ? "Narrow search" : "Rate to unlock"}
         </div>
@@ -128,8 +138,23 @@ export default function LockedManagerCard({ boss, isLoggedIn: _isLoggedIn, narro
         The name takes the room back - a step larger, and wrapping rather than truncating,
         because a name is the one field on this card that must never be cut off.
       */}
+      {/*
+        ROOM FOR WHICHEVER PILL IS IN THE CORNER.
+
+        Reported with a screenshot: "Rate to unlock" sitting on top of the manager's name. Both
+        pills are absolutely positioned in the top-right, so they are outside the flow and the
+        name runs underneath them. The top-rated pill already reserved its space, through
+        topRatedTitleClearance; the locked pill reserved none, so it covered the one field on
+        this card that must never be unreadable.
+
+        ABOVE THE NAME, NOT BESIDE IT. Reserving width instead was tried and is wrong here: a
+        tile is 200px with 16px of padding, and the pill is 113px of that, which would leave the
+        name about 56 pixels to wrap inside - a column of single syllables. Reserving HEIGHT
+        costs the pill's own band once and leaves the name the full width of the card.
+      */}
       <h3 className={`text-base font-semibold text-foreground leading-tight break-words ${
-        teaser ? "blur-sm pr-16" : topRatedTitleClearance(boss.overallRating, boss.reviewsCount)
+        teaser ? "blur-sm pr-16" : lockedPillShown ? "mt-5"
+               : topRatedTitleClearance(boss.overallRating, boss.reviewsCount)
       }`}>
         {teaser ? teaser.name : boss.name}
       </h3>
