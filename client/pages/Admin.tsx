@@ -2154,7 +2154,14 @@ export default function Admin() {
                       but they are the same decision in the same position, so the row is identical
                       in shape.
                     */}
-                    <div className="flex gap-3">
+                    {/*
+                      WRAPPING, because a candidate's row holds four buttons and a phone is 390px
+                      wide. They overflowed, and the last one - "Already on the site" - had its
+                      centre outside the visible area, so it was visible and enabled and could
+                      never be clicked. Found on Mobile Chrome, where the click timed out after
+                      passing every actionability check.
+                    */}
+                    <div className="flex flex-wrap gap-3">
                       {isCandidate ? (<>
                       <button
                         disabled={discovery.busy}

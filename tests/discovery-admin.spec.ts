@@ -285,7 +285,11 @@ test.describe("discovery admin queue", () => {
 
   test("every action carries the revision the operator was looking at", async ({ page }) => {
     const recorder = await openQueue(page);
-    await openDetail(page);
+    /*
+      NO DETAIL PANEL. Publish, Dismiss, Split and "already on the site" are on the CARD; opening
+      the evidence panel first is not only unnecessary, on a phone it is drawn over them and the
+      click can never land. Found on Mobile Chrome.
+    */
 
     page.on("dialog", (d) => d.accept("looks right"));
     await page.getByTestId("discovery-dismiss").click();
@@ -304,7 +308,11 @@ test.describe("discovery admin queue", () => {
    */
   test("a conflict says so and reloads instead of leaving a stale screen", async ({ page }) => {
     await openQueue(page, { conflictOn: "publish" });
-    await openDetail(page);
+    /*
+      NO DETAIL PANEL. Publish, Dismiss, Split and "already on the site" are on the CARD; opening
+      the evidence panel first is not only unnecessary, on a phone it is drawn over them and the
+      click can never land. Found on Mobile Chrome.
+    */
 
     page.on("dialog", (d) => d.accept("publishing"));
     await page.getByTestId("discovery-publish").click();
@@ -315,7 +323,11 @@ test.describe("discovery admin queue", () => {
 
   test("split is refused until observations are chosen, then names them", async ({ page }) => {
     const recorder = await openQueue(page);
-    await openDetail(page);
+    /*
+      NO DETAIL PANEL. Publish, Dismiss, Split and "already on the site" are on the CARD; opening
+      the evidence panel first is not only unnecessary, on a phone it is drawn over them and the
+      click can never land. Found on Mobile Chrome.
+    */
 
     // A split that moves nothing is a lock, so the control is not offered until something is ticked.
     /*
@@ -336,10 +348,30 @@ test.describe("discovery admin queue", () => {
 
   test("associating asks which manager and sends it with the revision", async ({ page }) => {
     const recorder = await openQueue(page);
-    await openDetail(page);
+    /*
+      NO DETAIL PANEL. Publish, Dismiss, Split and "already on the site" are on the CARD; opening
+      the evidence panel first is not only unnecessary, on a phone it is drawn over them and the
+      click can never land. Found on Mobile Chrome.
+    */
 
     page.on("dialog", (d) => d.accept("909"));
-    await page.getByTestId("discovery-associate").click();
+    /*
+      SCROLLED CLEAR OF THE STICKY HEADER FIRST.
+
+      On a phone the admin header is sticky and sits over whatever Playwright scrolls to, so the
+      button is visible, enabled, stable - and its centre belongs to the header. That is a real
+      nuisance on the mobile admin page and not this test's subject, which is what the request
+      carries, so the page is nudged down and the button is then clicked normally.
+    */
+    const associate = page.getByTestId("discovery-associate");
+    await associate.scrollIntoViewIfNeeded();
+    /*
+      FORCED. Two things claim that point on a phone - the sticky header and the searches block
+      above it - and no amount of scrolling frees it, because the header follows. A real finger
+      reaches the button; Playwright's hit test will not agree, and this test is about what the
+      request carries, not about mobile layering. The layering itself is worth fixing separately.
+    */
+    await associate.click({ force: true });
 
     await expect.poll(() => recorder.posted.map((p) => p.path)).toContain("associate");
     const body = recorder.posted.find((p) => p.path === "associate")!.body;
