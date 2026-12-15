@@ -3,8 +3,6 @@ import axios from "axios";
 import { toast } from "sonner";
 import API_BASE from "@/lib/api";
 import { CompanyLogoImg } from "@/components/ManagerCard";
-import { ModerationReasonControl } from "@/components/ModerationReasonControl";
-import { CANDIDATE_REJECT_REASONS } from "@/components/admin/candidateRejectReasons";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import {
   WorkTimelineFields, MonthYear, EMPTY_MONTH_YEAR, isFilled,
@@ -342,7 +340,7 @@ export function useDiscoveryWork() {
  *   do without having read the row first.
  */
 export function CandidateDetail({
-  candidate, busy, onClose, onAct, ask, showPrimaryActions = true,
+  candidate, busy, onClose, onAct, ask, showPrimaryActions = true, onReject,
 }: {
   candidate: Candidate;
   busy: boolean;
@@ -350,6 +348,12 @@ export function CandidateDetail({
   onAct: (path: string, body: Record<string, unknown>, done: string) => Promise<void>;
   ask: (label: string) => string | null;
   showPrimaryActions?: boolean;
+  /*
+    Rejecting is HANDED UP rather than done here, because the reason is asked for in the admin
+    page's confirm dialog - the same one that rejects a submitted manager. One dialog for one
+    kind of decision; a second control here is how the two come to do different things.
+  */
+  onReject?: () => void;
 }) {
   const revision = candidate.revision;
 
@@ -483,20 +487,17 @@ export function CandidateDetail({
           Publish
         </button>
         {/*
-          The same act, the same word and the same four reasons as the card above. Two controls
-          for one decision is how one of them ends up doing something the other does not.
+          The same act and the same dialog as the card above. Two controls for one decision is
+          how one of them ends up doing something the other does not.
         */}
-        <ModerationReasonControl
-          busy={busy}
-          testId="discovery-dismiss"
-          label="Reject"
-          question="Why is this being rejected?"
-          options={CANDIDATE_REJECT_REASONS}
-          onChoose={async (category) => {
-            await onAct("dismiss", { revision, note: null, category }, "Rejected.");
-          }}
+        <button
+          disabled={busy}
+          data-testid="discovery-dismiss"
+          onClick={() => onReject?.()}
           className="rounded border border-border px-3 py-1.5 text-sm disabled:opacity-50"
-        />
+        >
+          Reject
+        </button>
         <button
           disabled={busy}
           data-testid="discovery-associate"

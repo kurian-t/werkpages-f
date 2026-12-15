@@ -290,11 +290,13 @@ test.describe("discovery admin queue", () => {
       the evidence panel first is not only unnecessary, on a phone it is drawn over them and the
       click can never land. Found on Mobile Chrome.
 
-      TWO CLICKS NOW, not one: rejecting asks why. This used to accept a browser prompt() box,
-      which is what `page.on("dialog")` was for.
+      THE CONFIRM DIALOG NOW, not one click: rejecting asks why, in the admin page's existing
+      reject dialog. This used to accept a browser prompt() box, which is what
+      `page.on("dialog")` was for.
     */
     await page.getByTestId("discovery-dismiss").click();
-    await page.getByTestId("discovery-dismiss-junk").click();
+    await page.getByTestId("reject-category-junk").click();
+    await page.getByRole("dialog").getByRole("button", { name: /^reject$/i }).click();
 
     await expect.poll(() => recorder.posted.map((p) => p.path)).toContain("dismiss");
     const dismiss = recorder.posted.find((p) => p.path === "dismiss")!;
@@ -312,20 +314,34 @@ test.describe("discovery admin queue", () => {
     The reason now reaches the server as one of the product's four shared keys, so the decision
     trail can later answer how much of this queue was junk.
   */
-  test("rejecting asks why, and the reason reaches the server", async ({ page }) => {
+  test("rejecting asks why, in the same dialog that rejects a manager", async ({ page }) => {
     const recorder = await openQueue(page);
 
     await expect(page.getByTestId("discovery-dismiss")).toHaveText(/reject/i);
     await page.getByTestId("discovery-dismiss").click();
 
+    /*
+      THE SAME DIALOG, not a lookalike. Reported: a second reject control was built for this
+      queue that looked nothing like the one every other rejection uses. These are the admin
+      page's own confirm dialog and its own category picker, asserted by the testids it has
+      always had - a copy would not have them.
+    */
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Reject Candidate?");
+    await expect(dialog.getByText("Why are you rejecting this?")).toBeVisible();
+    await expect(dialog.getByPlaceholder("Note the reason for the record...")).toBeVisible();
+
     // All four of the product's reasons, not a free-text box.
-    const panel = page.getByTestId("discovery-dismiss-reasons");
-    await expect(panel).toBeVisible();
     for (const key of ["junk", "duplicate", "correction", "other"]) {
-      await expect(page.getByTestId(`discovery-dismiss-${key}`)).toBeVisible();
+      await expect(page.getByTestId(`reject-category-${key}`)).toBeVisible();
     }
 
-    await page.getByTestId("discovery-dismiss-duplicate").click();
+    // Deliberate, exactly as it is for a manager: nothing is sent until a reason is chosen.
+    await expect(dialog.getByRole("button", { name: /^reject$/i })).toBeDisabled();
+
+    await page.getByTestId("reject-category-duplicate").click();
+    await dialog.getByRole("button", { name: /^reject$/i }).click();
 
     await expect.poll(() => recorder.posted.find((p) => p.path === "dismiss")?.body.category)
       .toBe("duplicate");
@@ -344,7 +360,7 @@ test.describe("discovery admin queue", () => {
     await openQueue(page);
     await page.getByTestId("discovery-dismiss").click();
 
-    await expect(page.getByTestId("discovery-dismiss-junk"))
+    await expect(page.getByTestId("reject-category-junk"))
       .toContainText(/nobody is penalised/i);
   });
 

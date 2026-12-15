@@ -1,7 +1,5 @@
 import API_BASE from "@/lib/api";
 import { GrowthChart } from "@/components/admin/GrowthChart";
-import { ModerationReasonControl } from "@/components/ModerationReasonControl";
-import { CANDIDATE_REJECT_REASONS } from "@/components/admin/candidateRejectReasons";
 import {
   useDiscoveryWork, CandidateDetail, SearchList, RoleTrajectory,
 } from "@/components/admin/DiscoveryQueue";
@@ -41,6 +39,25 @@ const MANAGER_REJECT_CATEGORIES: { key: ModerationReason; label: string; blurb: 
   { key: "duplicate",  label: "Duplicate",              blurb: "No penalty for the submitter" },
   { key: "correction", label: "Data correction",        blurb: "No penalty for the submitter" },
   { key: "other",      label: "Other",                  blurb: "No penalty for the submitter" },
+];
+
+/**
+ * The same four keys, for a reconstructed person rather than a submitted one.
+ *
+ * SAME DIALOG, different sentences. A candidate is assembled out of searches and has no
+ * submitter, so the manager list's promise that "junk" lowers the submitter's confidence would
+ * be false here: there is no account attached to charge. manager_search_requests stores no
+ * searcher identity on purpose (V94), and rejectPendingManager already refuses to charge
+ * anybody for a name they typed into a search box.
+ *
+ * The reason is still recorded, so the decision trail can later answer how much of this queue
+ * was junk.
+ */
+const CANDIDATE_REJECT_CATEGORIES: { key: ModerationReason; label: string; blurb: string }[] = [
+  { key: "junk",       label: "Junk / not a real person", blurb: "Nobody is penalised: a candidate has no submitter" },
+  { key: "duplicate",  label: "Already on the site",      blurb: "Nobody is penalised" },
+  { key: "correction", label: "Reconstructed wrongly",    blurb: "Nobody is penalised" },
+  { key: "other",      label: "Other",                    blurb: "Nobody is penalised" },
 ];
 
 /**
@@ -497,10 +514,15 @@ export default function Admin() {
 
   // Confirm dialog state
   const [confirmAction, setConfirmAction] = useState<{
-    type: "approve-manager" | "reject-manager" | "approve" | "reject" | "ban" | "unban" | "merge" | "merge-company" | "ai-merge";
+    type: "approve-manager" | "reject-manager" | "reject-candidate" | "approve" | "reject" | "ban" | "unban" | "merge" | "merge-company" | "ai-merge";
     id?: string;
     label?: string;
-    onConfirm?: () => Promise<void>;
+    /*
+      The reason and the note are passed in rather than read from a closure, because the closure
+      is built when the button is pressed and the moderator picks the reason afterwards. The
+      merge path ignores both arguments.
+    */
+    onConfirm?: (category?: ModerationReason, reason?: string) => Promise<void>;
   } | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   // Never defaulted: a moderator who has decided to reject has also decided whether it was the
@@ -2215,19 +2237,24 @@ export default function Admin() {
                         search they typed into a box. The reason is recorded so the decision trail
                         can later answer how much of this queue was junk.
                       */}
-                      <ModerationReasonControl
-                        busy={discovery.busy}
-                        testId="discovery-dismiss"
-                        label="Reject"
-                        question="Why is this being rejected?"
-                        options={CANDIDATE_REJECT_REASONS}
-                        onChoose={async (category) => {
-                          await discovery.act(raw.id, "dismiss",
-                            { revision: raw.revision, note: null, category },
-                            "Rejected.");
-                        }}
+                      <button
+                        disabled={discovery.busy}
+                        data-testid="discovery-dismiss"
+                        onClick={() => setConfirmAction({
+                          type: "reject-candidate",
+                          id: String(raw.id),
+                          label: manager.name,
+                          onConfirm: async (category, reason) => {
+                            await discovery.act(raw.id, "dismiss",
+                              { revision: raw.revision, note: reason ?? null, category },
+                              "Rejected.");
+                          },
+                        })}
                         className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent/10 transition-colors disabled:opacity-50"
-                      />
+                      >
+                        <XCircle size={16} />
+                        Reject
+                      </button>
                       <button
                         disabled={discovery.busy || (splitChosen[raw.id]?.length ?? 0) === 0}
                         data-testid="discovery-split"
@@ -3598,6 +3625,7 @@ export default function Admin() {
               <h2 id="confirm-dialog-title" className="text-base font-semibold text-foreground">
                 {confirmAction.type === "approve-manager" && "Approve Manager?"}
                 {confirmAction.type === "reject-manager" && "Reject Manager?"}
+                {confirmAction.type === "reject-candidate" && "Reject Candidate?"}
                 {confirmAction.type === "approve" && "Approve Edit?"}
                 {confirmAction.type === "reject" && "Reject Edit?"}
                 {confirmAction.type === "ban" && "Ban User?"}
@@ -3617,6 +3645,7 @@ export default function Admin() {
             <p className="text-sm text-muted-foreground mb-4">
               {confirmAction.type === "approve-manager" && `${confirmAction.label} will be approved and made live on the platform.`}
               {confirmAction.type === "reject-manager" && `${confirmAction.label} will be rejected.`}
+              {confirmAction.type === "reject-candidate" && `${confirmAction.label} will be rejected.`}
               {confirmAction.type === "approve" && `This will apply the proposed changes to ${confirmAction.label} and update their career history.`}
               {confirmAction.type === "reject" && `The proposed changes for ${confirmAction.label} will be discarded.`}
               {confirmAction.type === "ban" && `@${confirmAction.label} will be banned. Reason: ${banReason}`}
@@ -3684,13 +3713,15 @@ export default function Admin() {
               </div>
             )}
 
-            {confirmAction.type === "reject-manager" && (
+            {(confirmAction.type === "reject-manager" || confirmAction.type === "reject-candidate") && (
               <div className="mb-4">
                 <label className="block text-sm font-medium text-foreground mb-1">
                   Why are you rejecting this? <span className="text-red-600">*</span>
                 </label>
                 <div className="space-y-1" data-testid="reject-category-picker">
-                  {MANAGER_REJECT_CATEGORIES.map((c) => (
+                  {(confirmAction.type === "reject-candidate"
+                    ? CANDIDATE_REJECT_CATEGORIES
+                    : MANAGER_REJECT_CATEGORIES).map((c) => (
                     <button
                       key={c.key}
                       type="button"
@@ -3712,7 +3743,13 @@ export default function Admin() {
                 <textarea
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
-                  placeholder="Provide a reason to notify the submitter..."
+                  /*
+                    The only word that cannot be shared: a candidate has nobody to notify. The
+                    rest of this dialog is the same dialog, deliberately.
+                  */
+                  placeholder={confirmAction.type === "reject-candidate"
+                    ? "Note the reason for the record..."
+                    : "Provide a reason to notify the submitter..."}
                   rows={2}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 />
@@ -3730,6 +3767,10 @@ export default function Admin() {
                 onClick={() => {
                   if (confirmAction.type === "approve-manager") handleApproveManager(confirmAction.id!);
                   else if (confirmAction.type === "reject-manager") handleRejectManager(confirmAction.id!);
+                  else if (confirmAction.type === "reject-candidate" && confirmAction.onConfirm) {
+                    confirmAction.onConfirm(rejectCategory || undefined, rejectReason.trim() || undefined)
+                      .then(() => { setConfirmAction(null); setRejectReason(""); setRejectCategory(""); });
+                  }
                   else if (confirmAction.type === "approve") handleApprove(confirmAction.id!);
                   else if (confirmAction.type === "reject") handleReject(confirmAction.id!);
                   else if (confirmAction.type === "ban") handleBanUser();
@@ -3742,7 +3783,7 @@ export default function Admin() {
                 // refuses it too - this only saves the admin a pointless error.
                 disabled={
                   (confirmAction.type === "merge-company" && (mergePreviewLoading || mergePreview?.blocked === true))
-                  || (confirmAction.type === "reject-manager" && !rejectCategory)
+                  || ((confirmAction.type === "reject-manager" || confirmAction.type === "reject-candidate") && !rejectCategory)
                 }
                 className={`flex-1 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                   confirmAction.type === "approve-manager" || confirmAction.type === "approve"
@@ -3752,6 +3793,7 @@ export default function Admin() {
               >
                 {confirmAction.type === "approve-manager" && "Approve"}
                 {confirmAction.type === "reject-manager" && "Reject"}
+                {confirmAction.type === "reject-candidate" && "Reject"}
                 {confirmAction.type === "approve" && "Approve"}
                 {confirmAction.type === "reject" && "Reject"}
                 {confirmAction.type === "ban" && "Ban User"}
