@@ -1,4 +1,7 @@
 import API_BASE from "@/lib/api";
+import { GrowthChart } from "@/components/admin/GrowthChart";
+import { ModerationReasonControl } from "@/components/ModerationReasonControl";
+import { CANDIDATE_REJECT_REASONS } from "@/components/admin/candidateRejectReasons";
 import {
   useDiscoveryWork, CandidateDetail, SearchList, RoleTrajectory,
 } from "@/components/admin/DiscoveryQueue";
@@ -253,7 +256,7 @@ export default function Admin() {
     paused: boolean; trippedBy: string | null;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles">("pending-managers");
+  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles" | "growth">("pending-managers");
   /*
     ONE QUEUE, TWO KINDS OF ROW, AND NOBODY IN IT TWICE.
 
@@ -1555,7 +1558,28 @@ export default function Admin() {
                 </span>
               )}
             </button>
+            {/*
+              GROWTH IS A TAB, NOT A HEADER BLOCK.
+
+              The tiles and the country tables above are always rendered, so everything added there
+              is fetched on every admin visit whether or not anybody looks at it. This panel asks
+              four queries and is read occasionally, so it loads when it is opened, like every
+              other tab on this page.
+            */}
+            <button
+              onClick={() => setActiveTab("growth")}
+              className={`whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
+                activeTab === "growth"
+                  ? "border-primary text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Growth
+            </button>
           </div>
+
+          {/* ── Growth Tab ── */}
+          {activeTab === "growth" && <GrowthChart />}
 
           {/* ── Proposed Jobs Tab (Rev 268 phase 4C) ── */}
           {activeTab === "proposed-employments" && (
@@ -2174,17 +2198,36 @@ export default function Admin() {
                         <CheckCircle size={16} />
                         Publish
                       </button>
-                      <button
-                        disabled={discovery.busy}
-                        data-testid="discovery-dismiss"
-                        onClick={() => void discovery.act(raw.id, "dismiss",
-                          { revision: raw.revision, note: discovery.ask("Why dismiss this?") },
-                          "Dismissed.")}
+                      {/*
+                        REJECT, NOT DISMISS, AND WITH A REASON.
+
+                        "Dismiss" named the act from our side, as though the thing being closed were
+                        a notification rather than somebody's reconstructed colleague, and it asked
+                        for the reason through a browser prompt() box that accepted anything and was
+                        read by nobody. Rejecting a person's record is the same KIND of decision as
+                        rejecting a submitted manager or a rating, so it is made the same way, from
+                        the same four reasons, through the same control.
+
+                        NOTHING IS DEBITED, and that is deliberate rather than missing. There is no
+                        account attached to a candidate to charge: a candidate is built only from
+                        searches, manager_search_requests stores no searcher identity on purpose
+                        (V94), and rejectPendingManager already refuses to charge anybody for a
+                        search they typed into a box. The reason is recorded so the decision trail
+                        can later answer how much of this queue was junk.
+                      */}
+                      <ModerationReasonControl
+                        busy={discovery.busy}
+                        testId="discovery-dismiss"
+                        label="Reject"
+                        question="Why is this being rejected?"
+                        options={CANDIDATE_REJECT_REASONS}
+                        onChoose={async (category) => {
+                          await discovery.act(raw.id, "dismiss",
+                            { revision: raw.revision, note: null, category },
+                            "Rejected.");
+                        }}
                         className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-accent/10 transition-colors disabled:opacity-50"
-                      >
-                        <XCircle size={16} />
-                        Dismiss
-                      </button>
+                      />
                       <button
                         disabled={discovery.busy || (splitChosen[raw.id]?.length ?? 0) === 0}
                         data-testid="discovery-split"

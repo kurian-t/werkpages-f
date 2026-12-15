@@ -208,7 +208,37 @@ jobs:
         # The flag tells Maven to ignore `_remote.repositories` and use what is on disk, which is
         # the behaviour the cache was added for. It changes nothing about which versions resolve:
         # the cache key still includes the poms, so a dependency change still fetches.
-        run: mvn clean package -Dmaven.legacyLocalRepo=true
+        #
+        # THE FLAG DID NOT WORK, so the tracking files are deleted instead.
+        #
+        # The same failure came back on 2026-12-13, with the flag already in place, and the log
+        # shows why: the "present in the local repository, but cached from a remote repository ID
+        # that is unavailable" line printed anyway, twice, and the build then went to Central for
+        # jackson-bom and could not read the POM. That message is the one the flag exists to
+        # suppress, so the flag was not in effect. Whether a given Maven honours
+        # `maven.legacyLocalRepo` depends on its version, and the runner's Maven is whatever the
+        # image ships, which nothing here pins.
+        #
+        # Deleting the tracking files achieves the same thing without depending on that: with no
+        # `_remote.repositories`, every cached artifact reads as locally installed and there is
+        # nothing to re-verify. The flag stays, because when it does apply it costs nothing.
+        #
+        # `*.lastUpdated` goes too. Those are the markers Maven writes when a download FAILS, and
+        # it honours them for the rest of the update interval - so one 429 from Central gets
+        # cached and fails every later run instantly, without retrying, reporting the artifact as
+        # simply not found. A build must never inherit a previous build's failure.
+        #
+        # NOT the version. com.fasterxml.jackson:jackson-bom:2.19.1 is on Central and Central
+        # serves it: checked directly on 2026-12-13, HTTP 200, and 2.19.1 is listed in the
+        # artifact's maven-metadata.xml. "Could not find artifact" named a transport failure, not
+        # a missing release, and changing the pin would have been a fix to something that is not
+        # broken.
+        run: |
+          find ~/.m2/repository -name '_remote.repositories' -delete 2>/dev/null || true
+          find ~/.m2/repository -name '*.lastUpdated'        -delete 2>/dev/null || true
+          mvn clean package -Dmaven.legacyLocalRepo=true \
+            -Dmaven.wagon.http.retryHandler.count=5 \
+            -Dmaven.wagon.httpconnectionManager.ttlSeconds=120
 
       - name: Build & push backend
         working-directory: backend

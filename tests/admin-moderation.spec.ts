@@ -213,6 +213,24 @@ const HELD = [
     actionToRelease: "Resolve that conflict.",
     wouldPublishNow: false,
   },
+  /*
+    THE ROW THAT HAD NO BUTTON AT ALL.
+
+    A real one, from production: somebody rated a well-known chief executive, proposed the job
+    themselves, an admin rejected the job, and the rating then sat held with the queue printing
+    "Link the claim to a different employment" and offering no control that does it. Nothing could
+    end it and the account that wrote it was never marked.
+  */
+  {
+    reviewId: "r-5", submittedAt: new Date(Date.now() - 4 * 86_400_000).toISOString(),
+    managerId: 9, managerName: "Satya Nadella", managerSlug: "satya-nadella",
+    title: "CEO", company: "Microsoft", overallRating: 4,
+    claimId: 71, roleId: 8973, roleState: "rejected", roleTitle: "CEO",
+    blockingConflictId: null, blockingConflictKind: null,
+    whyHeld: "The employment it names is rejected.",
+    actionToRelease: "Link the claim to a different employment.",
+    wouldPublishNow: false,
+  },
 ];
 
 /** A reopen outcome: the rejection stands, nothing is published, one claim is outstanding. */
@@ -888,6 +906,49 @@ test.describe("held ratings", () => {
       .toHaveAttribute("href", "/manager/priya-r");
     // Nine days of somebody's contribution being invisible.
     await expect(row).toContainText(/waiting 9 days/i);
+  });
+
+  /*
+    REGRESSION, both halves of one production report.
+
+    An admin rejected the fabricated "CEO at Microsoft" employment and then had no way to reject
+    the rating resting on it: the disposal control rendered only for rows with no employment and
+    no conflict, so this row carried no action of any kind.
+
+    And the disposal that did exist sent reason "duplicate", hard-coded. Only "junk" debits the
+    author's confidence, so even where the button DID appear, rejecting a fabrication penalised
+    nobody. The reason the admin picks has to be the reason that reaches the server, or the
+    consequence the control advertises is a fiction.
+  */
+  test("a rating held by a rejected employment can be rejected, and junk is what reaches the server", async ({ page }) => {
+    await openAdmin(page);
+
+    let sentReason: string | null = null;
+    await page.route("**/api/admin/reviews/*", (route: any) => {
+      sentReason = JSON.parse(route.request().postData() ?? "{}").reason ?? null;
+      return route.fulfill({ json: { success: true, reason: sentReason, confidencePenalty: true } });
+    });
+
+    await page.getByRole("button", { name: /held ratings/i }).click();
+
+    const row = page.getByTestId("held-rating-r-5");
+    await expect(row).toContainText("The employment it names is rejected.");
+
+    await row.getByRole("button", { name: /reject this rating/i }).click();
+    await row.getByRole("button", { name: /junk \/ fake contribution/i }).click();
+
+    await expect.poll(() => sentReason).toBe("junk");
+    await expect(page.getByText(/the author's confidence was lowered/i)).toBeVisible();
+  });
+
+  test("rejecting is offered beside the release, not instead of it", async ({ page }) => {
+    await openAdmin(page);
+    await page.getByRole("button", { name: /held ratings/i }).click();
+
+    // A proposed employment still leads with the thing that publishes the rating.
+    const releasable = page.getByTestId("held-rating-r-1");
+    await expect(releasable.getByRole("button", { name: /accept the employment and publish/i })).toBeVisible();
+    await expect(releasable.getByRole("button", { name: /reject this rating/i })).toBeVisible();
   });
 
   test("an empty queue says so rather than looking broken", async ({ page }) => {

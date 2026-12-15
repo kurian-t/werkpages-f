@@ -446,13 +446,19 @@ export async function fetchEmploymentDetail(roleId: number): Promise<EmploymentD
 }
 
 /**
- * Discard a held rating that nothing can release.
+ * Reject a held rating, with the reason that decides the consequence.
  *
- * Uses the review deletion an admin already has, with the reason recorded, so there is one way to
- * remove a rating rather than a second one invented for this queue. It is a soft delete.
+ * Uses the review deletion an admin already has, so there is one way to remove a rating rather
+ * than a second one invented for this queue. It is a soft delete.
+ *
+ * THE REASON IS THE WHOLE POINT, and it used to be hard-coded to "duplicate". Only "junk" debits
+ * the author's confidence (AdminService.adminDeleteReview), so this queue's only disposal could
+ * never penalise anybody: an admin rejected a fabricated rating and the account that wrote it
+ * walked away unmarked, which is the opposite of what the button appeared to do. The caller now
+ * has to say which it is, exactly as the control on the manager's profile does.
  */
-export async function discardHeldRating(reviewId: string): Promise<void> {
-  await axios.delete(`${API_BASE}/api/admin/reviews/${reviewId}`, { data: { reason: "duplicate" } });
+export async function discardHeldRating(reviewId: string, reason: string): Promise<void> {
+  await axios.delete(`${API_BASE}/api/admin/reviews/${reviewId}`, { data: { reason } });
 }
 
 export async function acceptEmployment(roleId: number) {

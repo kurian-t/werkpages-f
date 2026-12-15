@@ -286,17 +286,66 @@ test.describe("discovery admin queue", () => {
   test("every action carries the revision the operator was looking at", async ({ page }) => {
     const recorder = await openQueue(page);
     /*
-      NO DETAIL PANEL. Publish, Dismiss, Split and "already on the site" are on the CARD; opening
+      NO DETAIL PANEL. Publish, Reject, Split and "already on the site" are on the CARD; opening
       the evidence panel first is not only unnecessary, on a phone it is drawn over them and the
       click can never land. Found on Mobile Chrome.
-    */
 
-    page.on("dialog", (d) => d.accept("looks right"));
+      TWO CLICKS NOW, not one: rejecting asks why. This used to accept a browser prompt() box,
+      which is what `page.on("dialog")` was for.
+    */
     await page.getByTestId("discovery-dismiss").click();
+    await page.getByTestId("discovery-dismiss-junk").click();
 
     await expect.poll(() => recorder.posted.map((p) => p.path)).toContain("dismiss");
     const dismiss = recorder.posted.find((p) => p.path === "dismiss")!;
     expect(dismiss.body.revision).toBe(3);
+  });
+
+  /*
+    REJECT, NOT DISMISS, AND IT ASKS WHY.
+
+    Reported: "why is this a dismiss here instead of a reject with the dialogue allowing me to
+    select a reason". The control said "Dismiss", which names the act from our side as though the
+    thing being closed were a notification rather than somebody's reconstructed colleague, and it
+    collected its reason through a prompt() box that accepted any string and was read by nobody.
+
+    The reason now reaches the server as one of the product's four shared keys, so the decision
+    trail can later answer how much of this queue was junk.
+  */
+  test("rejecting asks why, and the reason reaches the server", async ({ page }) => {
+    const recorder = await openQueue(page);
+
+    await expect(page.getByTestId("discovery-dismiss")).toHaveText(/reject/i);
+    await page.getByTestId("discovery-dismiss").click();
+
+    // All four of the product's reasons, not a free-text box.
+    const panel = page.getByTestId("discovery-dismiss-reasons");
+    await expect(panel).toBeVisible();
+    for (const key of ["junk", "duplicate", "correction", "other"]) {
+      await expect(page.getByTestId(`discovery-dismiss-${key}`)).toBeVisible();
+    }
+
+    await page.getByTestId("discovery-dismiss-duplicate").click();
+
+    await expect.poll(() => recorder.posted.find((p) => p.path === "dismiss")?.body.category)
+      .toBe("duplicate");
+  });
+
+  /*
+    THE SCREEN MUST NOT PROMISE A PENALTY THAT NOTHING APPLIES.
+
+    Everywhere else in this product, choosing "junk" debits the author twenty confidence points.
+    Here it debits nobody and cannot: a candidate is built only out of searches,
+    manager_search_requests stores no searcher identity on purpose, and rejectPendingManager
+    already refuses to charge anybody for a name they typed into a search box. So this one control
+    has to say so, or an admin reasonably believes they have just penalised somebody.
+  */
+  test("says plainly that rejecting a candidate penalises nobody", async ({ page }) => {
+    await openQueue(page);
+    await page.getByTestId("discovery-dismiss").click();
+
+    await expect(page.getByTestId("discovery-dismiss-junk"))
+      .toContainText(/nobody is penalised/i);
   });
 
   /**

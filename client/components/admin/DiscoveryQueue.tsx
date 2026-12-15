@@ -3,6 +3,8 @@ import axios from "axios";
 import { toast } from "sonner";
 import API_BASE from "@/lib/api";
 import { CompanyLogoImg } from "@/components/ManagerCard";
+import { ModerationReasonControl } from "@/components/ModerationReasonControl";
+import { CANDIDATE_REJECT_REASONS } from "@/components/admin/candidateRejectReasons";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import {
   WorkTimelineFields, MonthYear, EMPTY_MONTH_YEAR, isFilled,
@@ -480,15 +482,21 @@ export function CandidateDetail({
         >
           Publish
         </button>
-        <button
-          disabled={busy}
-          data-testid="discovery-dismiss"
-          onClick={() => onAct("dismiss", { revision, note: ask("Why dismiss this?") },
-                              "Dismissed.")}
+        {/*
+          The same act, the same word and the same four reasons as the card above. Two controls
+          for one decision is how one of them ends up doing something the other does not.
+        */}
+        <ModerationReasonControl
+          busy={busy}
+          testId="discovery-dismiss"
+          label="Reject"
+          question="Why is this being rejected?"
+          options={CANDIDATE_REJECT_REASONS}
+          onChoose={async (category) => {
+            await onAct("dismiss", { revision, note: null, category }, "Rejected.");
+          }}
           className="rounded border border-border px-3 py-1.5 text-sm disabled:opacity-50"
-        >
-          Dismiss
-        </button>
+        />
         <button
           disabled={busy}
           data-testid="discovery-associate"

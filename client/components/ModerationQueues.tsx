@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { RoleAutocomplete } from "@/components/RoleAutocomplete";
 import { EmploymentPeriodFields } from "@/components/admin/EmploymentPeriodFields";
+import { DeleteRatingControl } from "@/components/DeleteRatingControl";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import {
@@ -1454,46 +1455,6 @@ export function HeldRatingsQueue({ onChanged }: { onChanged?: () => void }) {
             Only where there IS a release: a duplicate is held because it duplicates a rating that
             already stands, and no button should pretend otherwise.
           */}
-          {/*
-            A HELD RATING WITH NO RELEASE PATH STILL NEEDS AN ANSWER.
-
-            A claim resolved as a duplicate or a rejection names no employment and raises no
-            conflict, so it appears in neither of the other queues and this row offered nothing.
-            The rating then sits in the queue for ever: an admin is told what is wrong and given no
-            way to end it, which is the state this panel exists to prevent.
-
-            Discard uses the review deletion an admin already has elsewhere, with the reason
-            recorded, and it is a soft delete - the contribution is not destroyed. It is offered
-            ONLY where nothing else can release the rating, so it never competes with accepting an
-            employment or resolving a conflict.
-          */}
-          {!r.roleId && !r.blockingConflictId && (
-            <div className="mt-3">
-              <button
-                type="button"
-                disabled={working === -1}
-                onClick={async () => {
-                  if (!window.confirm(
-                    "Discard this held rating? The rating it duplicates is unaffected."
-                  )) return;
-                  setWorking(-1);
-                  try {
-                    await discardHeldRating(r.reviewId);
-                    toast.success("Rating discarded.");
-                    load();
-                  } catch {
-                    toast.error("Could not discard that rating.");
-                  } finally {
-                    setWorking(null);
-                  }
-                }}
-                className="rounded-md border border-destructive/40 px-3 py-1.5 text-xs font-medium text-destructive transition hover:bg-destructive/5 disabled:opacity-50"
-              >
-                {working === -1 ? "Discarding…" : "Discard this rating"}
-              </button>
-            </div>
-          )}
-
           {r.roleId && r.roleState === "proposed" && (
             <div className="mt-3">
               <button
@@ -1517,6 +1478,52 @@ export function HeldRatingsQueue({ onChanged }: { onChanged?: () => void }) {
               </button>
             </div>
           )}
+          {/*
+            REJECTING THE RATING ITSELF, on every held row.
+
+            Two separate failures put this here, and both were reported from the same card.
+
+            One: a rating whose employment is REJECTED or SUPERSEDED was offered nothing at all.
+            The remedy this queue printed was "Link the claim to a different employment", there is
+            no control here that does that, and the old disposal rendered only when the rating had
+            no employment and no conflict - so the fabricated-boss case, which is exactly the one
+            an admin most wants to end, had no button of any kind. The rating sat held for ever
+            while its author kept whatever standing writing it had bought them.
+
+            Two: the disposal that did exist sent reason "duplicate", hard-coded. Only "junk"
+            debits the author's confidence, so rejecting junk through this queue penalised nobody.
+
+            The reason picker is the SAME component the manager's profile uses (section 46: one
+            field implementation, used by every form). An admin must not get different consequences
+            from the same decision depending on which screen they happened to be looking at.
+
+            Offered on every row, because an admin can always decide a held rating should not
+            exist, and it is a soft delete - the contribution is not destroyed. It sits below the
+            release actions, so it never looks like the first thing to try.
+          */}
+          <div className="mt-3" data-testid={`held-rating-reject-${r.reviewId}`}>
+            <DeleteRatingControl
+              label="Reject this rating"
+              busy={working === -1}
+              onDelete={async (reason) => {
+                setWorking(-1);
+                try {
+                  await discardHeldRating(r.reviewId, reason);
+                  toast.success(
+                    reason === "junk"
+                      ? "Rating rejected, and the author's confidence was lowered."
+                      : "Rating rejected. The author's confidence was not affected."
+                  );
+                  load();
+                } catch {
+                  toast.error("Could not reject that rating.");
+                } finally {
+                  setWorking(null);
+                }
+              }}
+            />
+          </div>
+
         </div>
       ))}
     </div>
