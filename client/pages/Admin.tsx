@@ -1,10 +1,12 @@
 import API_BASE from "@/lib/api";
 import { GrowthChart } from "@/components/admin/GrowthChart";
+import { AnalyticsReadiness } from "@/components/admin/AnalyticsReadiness";
 import {
   useDiscoveryWork, CandidateDetail, SearchList, RoleTrajectory,
 } from "@/components/admin/DiscoveryQueue";
 import { DuplicateMatches } from "@/components/admin/DuplicateMatches";
 import { AiProcessingToggle } from "@/components/admin/AiProcessingToggle";
+import { JobTitleAliases } from "@/components/admin/JobTitleAliases";
 import { RoleAutocomplete } from "@/components/RoleAutocomplete";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate, Link } from "react-router-dom";
@@ -39,25 +41,6 @@ const MANAGER_REJECT_CATEGORIES: { key: ModerationReason; label: string; blurb: 
   { key: "duplicate",  label: "Duplicate",              blurb: "No penalty for the submitter" },
   { key: "correction", label: "Data correction",        blurb: "No penalty for the submitter" },
   { key: "other",      label: "Other",                  blurb: "No penalty for the submitter" },
-];
-
-/**
- * The same four keys, for a reconstructed person rather than a submitted one.
- *
- * SAME DIALOG, different sentences. A candidate is assembled out of searches and has no
- * submitter, so the manager list's promise that "junk" lowers the submitter's confidence would
- * be false here: there is no account attached to charge. manager_search_requests stores no
- * searcher identity on purpose (V94), and rejectPendingManager already refuses to charge
- * anybody for a name they typed into a search box.
- *
- * The reason is still recorded, so the decision trail can later answer how much of this queue
- * was junk.
- */
-const CANDIDATE_REJECT_CATEGORIES: { key: ModerationReason; label: string; blurb: string }[] = [
-  { key: "junk",       label: "Junk / not a real person", blurb: "Nobody is penalised: a candidate has no submitter" },
-  { key: "duplicate",  label: "Already on the site",      blurb: "Nobody is penalised" },
-  { key: "correction", label: "Reconstructed wrongly",    blurb: "Nobody is penalised" },
-  { key: "other",      label: "Other",                    blurb: "Nobody is penalised" },
 ];
 
 /**
@@ -273,7 +256,7 @@ export default function Admin() {
     paused: boolean; trippedBy: string | null;
   } | null>(null);
 
-  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles" | "growth">("pending-managers");
+  const [activeTab, setActiveTab] = useState<"pending-managers" | "live-profiles" | "captured-drafts" | "approvals" | "bans" | "merge" | "companies" | "pending-companies" | "ai-suggestions" | "proposed-employments" | "role-conflicts" | "held-ratings" | "reports" | "job-titles" | "growth" | "analytics-readiness">("pending-managers");
   /*
     ONE QUEUE, TWO KINDS OF ROW, AND NOBODY IN IT TWICE.
 
@@ -346,6 +329,80 @@ export default function Admin() {
     }
     return items.sort((a, b) => a.at - b.at);
   }, [pendingManagers, discovery.candidates]);
+
+  /*
+    THE HOUSE SPELLING OF EVERY TITLE ON THIS PAGE, ASKED ONCE.
+
+    Approving a row publishes its title into the used tier that the title picker ranks first, so
+    this queue is where one person's spelling becomes everybody's vocabulary. "Software Engineer
+    Manager" reached eleven profiles that way while "Software Engineering Manager" sat on three,
+    and the picker then offered both spellings of one job.
+
+    One request for the whole page, never one per card. The per-row shape is what made production
+    answer "Too many requests" to an admin page load on 2026-12-06, which is why the ratings and
+    the lookalikes travel with the queue instead of being fetched beside it.
+
+    Candidates are included. A reconstructed title has nobody standing behind it at all, so it is
+    the one most worth checking against what the product already says.
+  */
+  const [titleSuggestions, setTitleSuggestions] = useState<Record<string, {
+    title: string; usageCount: number; curated: boolean; score: number;
+  }>>({});
+
+  const queueTitles = useMemo(() => {
+    const seen = new Set<string>();
+    for (const item of queueItems) {
+      const raw = item.kind === "candidate"
+        ? (item.candidate as any).fields?.title?.value
+        : (item.manager as any).title;
+      if (typeof raw === "string" && raw.trim()) seen.add(raw);
+    }
+    return Array.from(seen).sort();
+  }, [queueItems]);
+
+  /*
+    Keyed on the titles themselves rather than on the array, so re-rendering the queue for an
+    unrelated reason does not ask again for the same page of titles.
+  */
+  const queueTitlesKey = queueTitles.join("\u0000");
+
+  /*
+    ASKED AFTER BOTH SOURCES HAVE LANDED, WHICH IS WHAT MAKES "ONCE" TRUE.
+
+    The queue is fed by two independent requests - the pending submissions and the searched-for
+    candidates - and the titles on the page are the union of the two. Asking as soon as either one
+    arrived asked twice whenever they arrived in separate renders: once for the submissions, then
+    again for the superset. Chromium batched the two responses closely enough to hide it and
+    Firefox did not, so the admin page quietly made two of this request on one engine and one on
+    the other.
+
+    Waiting costs nothing an operator can see, because the suggestions belong to cards that are not
+    on screen until both halves have rendered anyway - and it removes the flash of a suggestion
+    list that changes a moment after it appears.
+
+    discovery.loading is false before its fetch starts as well as after it finishes, so "started
+    and no longer loading" is the signal rather than "not loading". Its load() runs on mount
+    unconditionally, including on a backend with discovery switched off, so this settles on every
+    visit rather than only on a configured one.
+  */
+  const [discoveryStarted, setDiscoveryStarted] = useState(false);
+  useEffect(() => { if (discovery.loading) setDiscoveryStarted(true); }, [discovery.loading]);
+  const discoverySettled = discoveryStarted && !discovery.loading;
+
+  useEffect(() => {
+    if (pendingManagersLoading || !discoverySettled) return;
+    if (queueTitles.length === 0) { setTitleSuggestions({}); return; }
+    let cancelled = false;
+    axios.post(`${API_BASE}/api/admin/roles/nearest`, { titles: queueTitles })
+      .then(res => { if (!cancelled) setTitleSuggestions(res.data ?? {}); })
+      /*
+        Silent on failure. Having no suggestion is the ordinary case for most titles, so an error
+        toast here would report a fault where the usual answer is "nothing to say".
+      */
+      .catch(() => { if (!cancelled) setTitleSuggestions({}); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queueTitlesKey, pendingManagersLoading, discoverySettled]);
 
   /*
     Contribution forms somebody filled in but never submitted. Only the forms with no domain row to
@@ -604,6 +661,24 @@ export default function Admin() {
     } finally {
       setUnlistedTitlesLoading(false);
     }
+  };
+
+  /*
+    Opening the inline editor on a queue card.
+
+    Shared by the pencil and by the title suggestion's "Use this", which differ only in whether the
+    title is replaced on the way in. A SUGGESTION IS NEVER SAVED BEHIND THE ADMIN'S BACK: it opens
+    the same form the pencil opens, with the same Save, so accepting one is an edit the admin makes
+    rather than something the queue did while they were reading.
+  */
+  const beginEditingManager = (manager: any, isCandidate: boolean, titleOverride?: string) => {
+    setEditingManagerId(isCandidate ? `candidate-${manager.id}` : String(manager.id));
+    setEditingName(manager.name);
+    setEditingTitle(titleOverride ?? manager.title);
+    editingCompany.set(manager.company, manager.companyId ?? undefined, manager.logoUrl ?? undefined);
+    setEditingCompanyLogo({ url: manager.logoUrl ?? undefined, forName: manager.company });
+    setEditingLocation(adminLocationOf(manager));
+    setEditingLocationOpen(false);
   };
 
   const handlePromoteTitle = async (title: string) => {
@@ -1598,10 +1673,31 @@ export default function Admin() {
             >
               Growth
             </button>
+            {/*
+              ANALYTICS READINESS IS A TAB FOR THE SAME REASON GROWTH IS.
+
+              It asks several aggregate queries over the whole rating corpus, and it is read
+              occasionally rather than on every admin visit. Loading it with the page would spend
+              that work on everybody who came here to approve one manager.
+            */}
+            <button
+              onClick={() => setActiveTab("analytics-readiness")}
+              data-testid="tab-analytics-readiness"
+              className={`whitespace-nowrap px-4 py-2 text-sm font-medium transition-colors border-b-2 -mb-px ${
+                activeTab === "analytics-readiness"
+                  ? "border-primary text-primary"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Analytics Readiness
+            </button>
           </div>
 
           {/* ── Growth Tab ── */}
           {activeTab === "growth" && <GrowthChart />}
+
+          {/* ── Analytics Readiness Tab ── */}
+          {activeTab === "analytics-readiness" && <AnalyticsReadiness />}
 
           {/* ── Proposed Jobs Tab (Rev 268 phase 4C) ── */}
           {activeTab === "proposed-employments" && (
@@ -1817,7 +1913,7 @@ export default function Admin() {
                               />
                               <h3 className="text-lg font-bold text-foreground">{manager.name}</h3>
                               <button
-                                onClick={() => { setEditingManagerId(isCandidate ? `candidate-${manager.id}` : String(manager.id)); setEditingName(manager.name); setEditingTitle(manager.title); editingCompany.set(manager.company, (manager as any).companyId ?? undefined, (manager as any).logoUrl ?? undefined); setEditingCompanyLogo({ url: (manager as any).logoUrl ?? undefined, forName: manager.company }); setEditingLocation(adminLocationOf(manager)); setEditingLocationOpen(false); }}
+                                onClick={() => beginEditingManager(manager, isCandidate)}
                                 aria-label="Edit manager"
                                 className="rounded p-0.5 text-muted-foreground hover:text-foreground hover:bg-accent/20 transition-colors"
                               >
@@ -1835,6 +1931,49 @@ export default function Admin() {
                               company, "Salesman at New title · add to list", as though the
                               employer were called that. A control is not a noun in a sentence.
                             */}
+                            {/*
+                              THE SPELLING THIS PRODUCT ALREADY USES, offered BEFORE the button
+                              that adds a new one.
+
+                              "New title · add to list" below is how "Manger" became a curated
+                              entry: it was the only thing a card offered for a title the
+                              catalogue did not hold, so an admin looking at a misspelling was
+                              invited to bless it. Naming the nearest known title first turns the
+                              common case - a variant of a job the product already has - into one
+                              click onto the existing spelling.
+
+                              The score decides nothing on its own and is not shown. "Chief
+                              Executive" scores 0.72 against "Executive Chef", so this is a
+                              prompt to look, never a verdict.
+                            */}
+                            {(() => {
+                              const suggestion = titleSuggestions[manager.title];
+                              if (!suggestion || !manager.title) return null;
+                              return (
+                                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1"
+                                     data-testid="title-suggestion">
+                                  <span className="text-xs text-muted-foreground">
+                                    Closest title already in use:{" "}
+                                    <span className="font-medium text-foreground"
+                                          data-testid="title-suggestion-value">
+                                      {suggestion.title}
+                                    </span>
+                                    {suggestion.usageCount > 0 && (
+                                      <> · on {suggestion.usageCount} {suggestion.usageCount === 1 ? "record" : "records"}</>
+                                    )}
+                                    {suggestion.curated && <> · from the title list</>}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-testid="title-suggestion-apply"
+                                    onClick={() => beginEditingManager(manager, isCandidate, suggestion.title)}
+                                    className="inline-flex w-fit whitespace-nowrap rounded-full border border-border px-2 py-0.5 text-xs font-medium text-foreground hover:bg-accent/20 transition-colors"
+                                  >
+                                    Use this
+                                  </button>
+                                </div>
+                              );
+                            })()}
                             {(manager as any).titleUnlisted && manager.title && (
                               <button
                                 type="button"
@@ -2403,7 +2542,22 @@ export default function Admin() {
           */}
 
           {activeTab === "job-titles" && (
-            <div className="space-y-4">
+            <div className="space-y-8">
+              {/*
+                TWO HALVES, AND THE DIFFERENCE MATTERS.
+
+                Below: titles in use that the list does not offer. Adding one curates that exact
+                spelling and changes nothing that already exists.
+
+                Above: titles the list does not RECOGNISE, where the question is whether the
+                spelling means something already curated. That cannot be settled by a rule - the
+                production sweep scored "Chief Executive" against "Executive Chef" at 0.72 - so the
+                model proposes, an admin decides, and rewriting the records already stored is a
+                third, previewed step.
+              */}
+              <JobTitleAliases />
+
+              <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
                 Titles people have used that the suggestion list does not offer. Adding one puts it
                 in the list for everybody who types something similar from then on. It does not
@@ -2440,6 +2594,7 @@ export default function Admin() {
                   </div>
                 ))
               )}
+              </div>
             </div>
           )}
 
@@ -3719,9 +3874,7 @@ export default function Admin() {
                   Why are you rejecting this? <span className="text-red-600">*</span>
                 </label>
                 <div className="space-y-1" data-testid="reject-category-picker">
-                  {(confirmAction.type === "reject-candidate"
-                    ? CANDIDATE_REJECT_CATEGORIES
-                    : MANAGER_REJECT_CATEGORIES).map((c) => (
+                  {MANAGER_REJECT_CATEGORIES.map((c) => (
                     <button
                       key={c.key}
                       type="button"
@@ -3743,13 +3896,7 @@ export default function Admin() {
                 <textarea
                   value={rejectReason}
                   onChange={(e) => setRejectReason(e.target.value)}
-                  /*
-                    The only word that cannot be shared: a candidate has nobody to notify. The
-                    rest of this dialog is the same dialog, deliberately.
-                  */
-                  placeholder={confirmAction.type === "reject-candidate"
-                    ? "Note the reason for the record..."
-                    : "Provide a reason to notify the submitter..."}
+                  placeholder="Provide a reason to notify the submitter..."
                   rows={2}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                 />

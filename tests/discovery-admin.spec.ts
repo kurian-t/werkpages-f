@@ -82,14 +82,28 @@ const DETAIL = {
 /** Discovery routes, registered AFTER mockAdminPage so they win its catch-all (routes are LIFO). */
 async function mockDiscovery(
   page: any,
-  opts: { conflictOn?: string; candidates?: any[]; detail?: any } = {},
+  opts: { conflictOn?: string; candidates?: any[]; detail?: any;
+          nearest?: Record<string, unknown> } = {},
 ) {
   const posted: { path: string; body: any }[] = [];
+  const nearestAsked: any[] = [];
   const list = opts.candidates ?? [CANDIDATE];
   const detail = opts.detail ?? DETAIL;
 
   await page.route(/\/api\/admin\/discovery\/metrics/, (route: any) =>
     route.fulfill({ json: { escalationRate: "12%", spendCentsToday: 34 } }));
+
+  /*
+    The nearest title this product already knows, for every title on the page.
+
+    Recorded as well as answered, because the thing most worth asserting about it is that it is
+    asked ONCE for the whole queue. A page of fifty cards asking one request each is what made
+    production answer "Too many requests" to an admin page load on 2026-12-06.
+  */
+  await page.route(/\/api\/admin\/roles\/nearest/, async (route: any) => {
+    nearestAsked.push(route.request().postDataJSON?.() ?? null);
+    return route.fulfill({ json: opts.nearest ?? {} });
+  });
 
   await page.route(/\/api\/admin\/discovery\/candidates/, async (route: any) => {
     const url = route.request().url();
@@ -117,7 +131,7 @@ async function mockDiscovery(
     return route.fulfill({ json: { ...detail, revision: detail.revision + 1 } });
   });
 
-  return { posted };
+  return { posted, nearestAsked };
 }
 
 async function openQueue(page: any, opts: Parameters<typeof mockDiscovery>[1] = {}) {
@@ -330,12 +344,18 @@ test.describe("discovery admin queue", () => {
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText("Reject Candidate?");
     await expect(dialog.getByText("Why are you rejecting this?")).toBeVisible();
-    await expect(dialog.getByPlaceholder("Note the reason for the record...")).toBeVisible();
+    await expect(dialog.getByPlaceholder("Provide a reason to notify the submitter...")).toBeVisible();
 
-    // All four of the product's reasons, not a free-text box.
-    for (const key of ["junk", "duplicate", "correction", "other"]) {
-      await expect(page.getByTestId(`reject-category-${key}`)).toBeVisible();
-    }
+    /*
+      THE SAME FOUR, WORD FOR WORD. A second set of labels was written for this queue -
+      "Already on the site" in place of "Duplicate" - which both hid the familiar option and
+      collided with the card's own "Already on the site" button, a control that does the
+      opposite: it closes the candidate against a real profile rather than rejecting it.
+    */
+    await expect(page.getByTestId("reject-category-junk")).toContainText("Junk / fake submission");
+    await expect(page.getByTestId("reject-category-duplicate")).toContainText("Duplicate");
+    await expect(page.getByTestId("reject-category-correction")).toContainText("Data correction");
+    await expect(page.getByTestId("reject-category-other")).toContainText("Other");
 
     // Deliberate, exactly as it is for a manager: nothing is sent until a reason is chosen.
     await expect(dialog.getByRole("button", { name: /^reject$/i })).toBeDisabled();
@@ -345,23 +365,6 @@ test.describe("discovery admin queue", () => {
 
     await expect.poll(() => recorder.posted.find((p) => p.path === "dismiss")?.body.category)
       .toBe("duplicate");
-  });
-
-  /*
-    THE SCREEN MUST NOT PROMISE A PENALTY THAT NOTHING APPLIES.
-
-    Everywhere else in this product, choosing "junk" debits the author twenty confidence points.
-    Here it debits nobody and cannot: a candidate is built only out of searches,
-    manager_search_requests stores no searcher identity on purpose, and rejectPendingManager
-    already refuses to charge anybody for a name they typed into a search box. So this one control
-    has to say so, or an admin reasonably believes they have just penalised somebody.
-  */
-  test("says plainly that rejecting a candidate penalises nobody", async ({ page }) => {
-    await openQueue(page);
-    await page.getByTestId("discovery-dismiss").click();
-
-    await expect(page.getByTestId("reject-category-junk"))
-      .toContainText(/nobody is penalised/i);
   });
 
   /**
@@ -505,6 +508,96 @@ test.describe("discovery admin queue", () => {
    * problem, not the operator's. A candidate and a submission are one question - does this person
    * get a profile - and they are now one list of one card.
    */
+  /**
+   * THE SPELLING THE PRODUCT ALREADY USES, OFFERED BEFORE THE BUTTON THAT ADDS A NEW ONE.
+   *
+   * Approving a row publishes its title into the used tier the picker ranks first, so this queue
+   * is where one person's spelling becomes everybody's vocabulary. Eleven profiles reached
+   * "Software Engineer Manager" that way while three held "Software Engineering Manager", and the
+   * picker then offered both spellings of one job.
+   *
+   * A candidate is the case most worth covering: a researched title has nobody standing behind it
+   * at all, and until this existed a candidate card said nothing about its title whatsoever.
+   */
+  test("a card names the nearest title already in use", async ({ page }) => {
+    await openQueue(page, {
+      nearest: {
+        "Ops Director": { title: "Operations Director", usageCount: 12, curated: false, score: 0.78 },
+      },
+    });
+
+    const card = page.getByTestId("queue-card-candidate");
+    await expect(card.getByTestId("title-suggestion")).toBeVisible();
+    await expect(card.getByTestId("title-suggestion-value")).toHaveText("Operations Director");
+    await expect(card.getByTestId("title-suggestion")).toContainText("on 12 records");
+    /*
+      THE SCORE IS NOT ON SCREEN. 0.78 looks like a verdict and is not one: "Chief Executive"
+      scores 0.72 against "Executive Chef". It travels so an admin can be shown how near, and the
+      card deliberately does not print it as though it settled anything.
+    */
+    await expect(card.getByTestId("title-suggestion")).not.toContainText("0.78");
+  });
+
+  test("accepting the suggestion fills the edit form instead of saving behind the admin", async ({ page }) => {
+    await openQueue(page, {
+      nearest: {
+        "Ops Director": { title: "Operations Director", usageCount: 12, curated: false, score: 0.78 },
+      },
+    });
+
+    const card = page.getByTestId("queue-card-candidate");
+    await card.getByTestId("title-suggestion-apply").click();
+
+    /*
+      The same form the pencil opens, with the suggested spelling in the title field and nothing
+      sent. An admin who clicks "Use this" and then reads the rest of the card must still be able
+      to change their mind, so accepting a suggestion is the start of an edit and not the end of
+      one.
+    */
+    await expect(card.getByPlaceholder("Job title")).toHaveValue("Operations Director");
+    await expect(card.getByPlaceholder("Manager name")).toHaveValue("Alan Smith");
+  });
+
+  test("a card says nothing where the product has nothing to say", async ({ page }) => {
+    /*
+      THE ORDINARY CASE. Most titles are either already the house spelling or have nothing near
+      them, and a row reading "no suggestion" on every card would be noise an operator learns to
+      skip past - which is how the one card that matters gets skipped too.
+    */
+    await openQueue(page, { nearest: {} });
+
+    await expect(page.getByTestId("queue-card-candidate")).toBeVisible();
+    await expect(page.getByTestId("title-suggestion")).toHaveCount(0);
+  });
+
+  test("the whole page is asked about in one request", async ({ page }) => {
+    const recorder = await openQueue(page);
+
+    /*
+      POLLED FOR THE FIRST ASK, THEN HELD STILL FOR A SECOND ONE.
+
+      The card becoming visible is not the same moment as the question being asked: the page asks
+      about the titles it has just rendered, so the ask lands a tick after the first card does.
+      Reading the recorder the instant openQueue returned passed on Chromium every time and failed
+      two runs in three on Firefox, reporting nought requests where it wanted one - a race in this
+      test, not a missing request in the product.
+
+      Both halves still have to be proven, so the count is polled up to one and the page is then
+      left alone before the count is read again. A per-row implementation would push the count past
+      one during that pause; a per-page one leaves it where it is.
+    */
+    await expect
+      .poll(() => recorder.nearestAsked.length, { timeout: 10_000 })
+      .toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+
+    expect(
+      recorder.nearestAsked.length,
+      "the title suggestions must be asked for once for the whole page, not once per card",
+    ).toBe(1);
+    expect(recorder.nearestAsked[0]?.titles).toContain("Ops Director");
+  });
+
   test("submissions and candidates are rows of one list", async ({ page }) => {
     await openQueue(page);
 

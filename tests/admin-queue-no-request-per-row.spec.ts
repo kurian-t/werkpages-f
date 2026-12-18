@@ -54,6 +54,7 @@ function queueOf(count: number) {
 test("loading the admin queue fires no per-row ratings request", async ({ page }) => {
   const ROWS = 20;
   const perRowCalls: string[] = [];
+  const nearestCalls: any[] = [];
 
   await mockAdminPage(page, { user: MOCK_ADMIN_USER, pendingManagers: queueOf(ROWS) });
 
@@ -65,6 +66,20 @@ test("loading the admin queue fires no per-row ratings request", async ({ page }
   await page.route(/\/api\/managers\/\d+\/reviews/, (route) => {
     perRowCalls.push(route.request().url());
     return route.fulfill({ json: { data: [], total: 0 } });
+  });
+
+  /*
+    THE SAME RULE, FOR THE TITLE SUGGESTIONS ADDED AFTERWARDS.
+
+    The queue now also asks what the house spelling of each row's title is, so that approving a
+    row does not quietly publish a new variant into the picker. That question has the same shape as
+    the ratings did and would have the same failure: one request per card is one request per card
+    whatever it is asking about. Counted here rather than only in the discovery spec because this
+    is the file with twenty rows in it.
+  */
+  await page.route(/\/api\/admin\/roles\/nearest/, (route) => {
+    nearestCalls.push(route.request().postDataJSON?.() ?? null);
+    return route.fulfill({ json: {} });
   });
 
   await page.goto("/admin");
@@ -98,6 +113,18 @@ test("loading the admin queue fires no per-row ratings request", async ({ page }
   */
   await expect(page.getByText("Rater 0", { exact: true })).toBeVisible();
   await expect(page.getByText(`Rater ${ROWS - 1}`, { exact: true })).toBeVisible();
+
+  /*
+    One request for twenty rows, carrying the distinct titles rather than one per card. Twenty rows
+    share one title here, which is itself the point: the page asks about SPELLINGS, and a queue of
+    fifty directors is one question.
+  */
+  expect(
+    nearestCalls.length,
+    `the title suggestions must be asked for once for the whole page. ${nearestCalls.length} `
+    + `request(s) were made for ${ROWS} rows.`
+  ).toBe(1);
+  expect(nearestCalls[0]?.titles).toEqual(["Director"]);
 });
 
 test("a queue row with no ratings says so without asking the server", async ({ page }) => {
