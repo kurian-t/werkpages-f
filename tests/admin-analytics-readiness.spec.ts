@@ -505,10 +505,17 @@ test.describe("Analytics readiness", () => {
 
   test("a product line shows a candidate count for the cohort kind on screen", async ({ page }) => {
     await openReadiness(page);
-    // Neither mocked industry reaches ready, so there is nothing to sell yet and the panel says 0
-    // rather than leaving the reader to infer it from the table.
+    /*
+      Neither mocked industry reaches ready, so there is nothing to sell yet and the panel says so
+      rather than leaving the reader to infer it from the table.
+
+      This asserted the words "0 candidate". The count is now split into fully met and unresolved,
+      because adding those together told a reader there were prospects where some were unanswered
+      questions, so the empty case reads "no candidates" instead. Same intent, same guarantee that
+      the panel states the absence out loud.
+    */
     await expect(page.getByTestId("readiness-candidates-industry_benchmarking"))
-      .toContainText("0 candidate");
+      .toContainText("no candidates");
   });
 
   /**
@@ -731,5 +738,166 @@ test.describe("Analytics readiness", () => {
     const averages = page.getByTestId("readiness-averages-Tiny");
     await expect(averages).toContainText("Withheld");
     await expect(averages).toContainText("too small to average is not too small to count");
+  });
+});
+
+/*
+  ════════════════════════════════════════════════════════════════════════════
+  Reading the dashboard: names, intersections, and what a candidate is
+  ════════════════════════════════════════════════════════════════════════════
+*/
+test.describe("the readiness dashboard reads as names and distinctions", () => {
+
+  /**
+   * COMPANY COHORTS SHOW THE EMPLOYER, NOT ITS ROW ID.
+   *
+   * What somebody saw: the Companies view listed employers as 412, 97, 1180. The cohort is keyed
+   * by company_id because the benchmark and the privacy verdict are recorded against the id, and
+   * the key was the only thing this column had to print. The server now sends the name beside it.
+   */
+  test("a company cohort is listed by name with the id only on hover", async ({ page }) => {
+    const companies = {
+      ...DIMENSION,
+      dimension: "company",
+      label: "Company",
+      total: 1,
+      cohorts: [{ ...DIMENSION.cohorts[0], key: "412", label: "Globex" }],
+    };
+    await openReadiness(page, { dimension: companies });
+
+    const row = page.getByTestId("readiness-cohort-412");
+    await expect(row).toContainText("Globex");
+    await expect(row).not.toContainText("412");
+    // Reachable for anybody matching a row against the database, and nowhere else.
+    await expect(row.locator("td").first()).toHaveAttribute("title", "id 412");
+  });
+
+  test("a cohort with no label still identifies itself by its key", async ({ page }) => {
+    const unlabelled = {
+      ...DIMENSION,
+      total: 1,
+      cohorts: [{ ...DIMENSION.cohorts[0], label: undefined }],
+    };
+    await openReadiness(page, { dimension: unlabelled });
+
+    await expect(page.getByTestId("readiness-cohort-Technology")).toContainText("Technology");
+  });
+
+  /**
+   * THE INTERSECTION. "How many genuine retail ratings are there in Canada."
+   *
+   * Both halves go to the server together, and the table says in words what it is showing, because
+   * every figure below it is now about an intersection and a reader arriving mid-page has no other
+   * way to tell.
+   */
+  test("narrowing to another cohort sends both halves and says what is on screen", async ({ page }) => {
+    const asked: string[] = [];
+    await openReadiness(page);
+
+    // Registered after openReadiness, so it wins: routes are last-in-first-served.
+    await page.route("**/api/admin/analytics-readiness/dimension**", (r: any) => {
+      const url = new URL(r.request().url());
+      asked.push(url.search);
+      if (url.searchParams.get("type") === "country") {
+        return r.fulfill({ json: {
+          ...DIMENSION, dimension: "country", label: "Country", total: 1,
+          cohorts: [{ ...DIMENSION.cohorts[0], key: "Canada", label: "Canada" }],
+        } });
+      }
+      if (url.searchParams.get("filterKey") === "Canada") {
+        return r.fulfill({ json: {
+          ...DIMENSION, total: 1,
+          filter: { dimension: "country", label: "Country", key: "Canada" },
+          cohorts: [{ ...DIMENSION.cohorts[1], eligibleRatings: 9 }],
+        } });
+      }
+      return r.fulfill({ json: DIMENSION });
+    });
+
+    await page.getByTestId("readiness-filter-dimension").selectOption("country");
+    await expect(page.getByTestId("readiness-filter-key")).toBeEnabled();
+    await page.getByTestId("readiness-filter-key").selectOption("Canada");
+
+    await expect(page.getByTestId("readiness-filter-active"))
+      .toContainText("Showing industry cohorts within");
+    await expect(page.getByTestId("readiness-filter-active")).toContainText("Canada");
+    await expect(page.getByTestId("readiness-cohort-Retail")).toContainText("9");
+
+    const narrowed = asked.find(s => s.includes("filterKey"));
+    expect(narrowed, "both halves or neither: the server refuses one without the other")
+      .toContain("filterType=country");
+    expect(narrowed).toContain("filterKey=Canada");
+  });
+
+  test("clearing the filter asks again without it", async ({ page }) => {
+    const asked: string[] = [];
+    await openReadiness(page);
+    await page.route("**/api/admin/analytics-readiness/dimension**", (r: any) => {
+      const url = new URL(r.request().url());
+      asked.push(url.search);
+      if (url.searchParams.get("type") === "country") {
+        return r.fulfill({ json: {
+          ...DIMENSION, dimension: "country", total: 1,
+          cohorts: [{ ...DIMENSION.cohorts[0], key: "Canada", label: "Canada" }],
+        } });
+      }
+      return r.fulfill({ json: DIMENSION });
+    });
+
+    await page.getByTestId("readiness-filter-dimension").selectOption("country");
+    await page.getByTestId("readiness-filter-key").selectOption("Canada");
+    await page.getByTestId("readiness-filter-clear").click();
+
+    await expect(page.getByTestId("readiness-filter-active")).toHaveCount(0);
+    expect(asked[asked.length - 1]).not.toContain("filterKey");
+  });
+
+  test("the cohort kind on screen is not offered as something to narrow by", async ({ page }) => {
+    await openReadiness(page);
+    const options = await page.getByTestId("readiness-filter-dimension")
+      .locator("option").allInnerTexts();
+    expect(options).not.toContain("Industries");
+    expect(options).toContain("Countries");
+  });
+
+  /**
+   * A COHORT MEETING EVERY CRITERION IS NOT THE SAME AS ONE NOBODY COULD MEASURE.
+   *
+   * The tile said "N candidates", which was both added together. A cohort whose concentration is
+   * unanswerable is an open question, not a weaker pass, and that figure is the one somebody takes
+   * into a commercial conversation.
+   */
+  test("candidates are split into fully met and unresolved", async ({ page }) => {
+    const ready = { ...DIMENSION.cohorts[0], key: "Technology" };
+    ready.verdicts = { industry_benchmarking: {
+      ...ready.verdicts.industry_benchmarking, met: 8, notMet: 0, indeterminate: 0, status: "ready",
+    } };
+    const gaps = { ...DIMENSION.cohorts[1], key: "Retail" };
+    gaps.verdicts = { industry_benchmarking: {
+      ...gaps.verdicts.industry_benchmarking,
+      met: 7, notMet: 0, indeterminate: 1, status: "ready_with_gaps",
+    } };
+
+    await openReadiness(page, { dimension: { ...DIMENSION, total: 2, cohorts: [ready, gaps] } });
+
+    const met  = page.getByTestId("readiness-candidates-met-industry_benchmarking");
+    const open = page.getByTestId("readiness-candidates-gaps-industry_benchmarking");
+    await expect(met).toContainText("1 fully met");
+    await expect(open).toContainText("1 unresolved");
+    // Differentiated by word as well as tint, so it survives a colourblind reader and a print-out.
+    await expect(page.getByTestId("readiness-candidates-industry_benchmarking"))
+      .not.toContainText("2 candidates");
+  });
+
+  test("a product line with nothing to offer says so rather than showing a zero", async ({ page }) => {
+    const none = { ...DIMENSION.cohorts[1], key: "Retail" };
+    none.verdicts = { industry_benchmarking: {
+      ...none.verdicts.industry_benchmarking,
+      met: 2, notMet: 6, indeterminate: 0, status: "insufficient",
+    } };
+    await openReadiness(page, { dimension: { ...DIMENSION, total: 1, cohorts: [none] } });
+
+    await expect(page.getByTestId("readiness-candidates-industry_benchmarking"))
+      .toContainText("no candidates");
   });
 });

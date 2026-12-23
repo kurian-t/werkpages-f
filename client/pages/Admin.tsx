@@ -5,6 +5,7 @@ import {
   useDiscoveryWork, CandidateDetail, SearchList, RoleTrajectory,
 } from "@/components/admin/DiscoveryQueue";
 import { DuplicateMatches } from "@/components/admin/DuplicateMatches";
+import { MergeArrangement, type MergeRole, type ArrangedRole } from "@/components/admin/MergeArrangement";
 import { AiProcessingToggle } from "@/components/admin/AiProcessingToggle";
 import { JobTitleAliases } from "@/components/admin/JobTitleAliases";
 import { RoleAutocomplete } from "@/components/RoleAutocomplete";
@@ -479,7 +480,84 @@ export default function Admin() {
   */
   const [inlineMerge, setInlineMerge] =
     useState<{ pendingId: number; pendingName: string; keepId: number; keepName: string } | null>(null);
-  const [inlineMerging, setInlineMerging] = useState(false);
+
+  /*
+    THE ARRANGEMENT, which every merge now goes through.
+
+    Asked for directly: "Make this configuration appear after i click merge". So pressing Merge no
+    longer merges - it asks the server what the merge will do, then asks the admin where the roles
+    go, and only then merges. Both entry points funnel through here, because a merge from the queue
+    card and a merge from the merge tab produce the same roles and deserve the same question.
+
+    `pending` holds what to merge; `roles` is the server's answer. They are separate because the
+    dialog opens immediately, with a spinner, rather than after a round trip that looks like a
+    dead button.
+  */
+  const [arrangeFor, setArrangeFor] =
+    useState<{ keepId: number; keepName: string; mergeId: number; mergeName: string } | null>(null);
+  const [arrangeRoles, setArrangeRoles] = useState<MergeRole[]>([]);
+  const [arrangeLoading, setArrangeLoading] = useState(false);
+  const [arrangeError, setArrangeError] = useState<string | null>(null);
+  const [arrangeBusy, setArrangeBusy] = useState(false);
+
+  /** Opens the arrangement for a pair and fetches what the merge would produce. */
+  const openArrangement = async (
+    keepId: number, keepName: string, mergeId: number, mergeName: string,
+  ) => {
+    setArrangeFor({ keepId, keepName, mergeId, mergeName });
+    setArrangeRoles([]);
+    setArrangeError(null);
+    setArrangeLoading(true);
+    try {
+      const res = await axios.get(
+        `${API_BASE}/api/admin/managers/${keepId}/merge/${mergeId}/preview`);
+      setArrangeRoles(Array.isArray(res.data?.data) ? res.data.data : []);
+    } catch (err: any) {
+      /*
+        The preview runs the real merge and rolls it back, so a refusal here is the refusal the
+        merge itself would give - an employer that cannot be resolved, a row already merged away.
+        Showing it now is the honest moment, and the Merge button stays disabled behind it.
+      */
+      setArrangeError(err?.response?.data?.error
+        ?? "Could not work out what this merge would do.");
+    } finally {
+      setArrangeLoading(false);
+    }
+  };
+
+  /** Runs the merge with the arrangement the admin confirmed. */
+  const confirmArrangement = async (arranged: ArrangedRole[]) => {
+    if (!arrangeFor) return;
+    const { keepId, keepName, mergeId, mergeName } = arrangeFor;
+    setArrangeBusy(true);
+    try {
+      const res = await axios.post(
+        `${API_BASE}/api/admin/managers/${keepId}/merge/${mergeId}`, { roles: arranged });
+      const moved  = res.data?.movedReviews ?? 0;
+      const parked = res.data?.parkedReviews ?? 0;
+      toast.success(`Merged "${mergeName}" into "${keepName}".`, {
+        description: parked > 0
+          ? `${moved} review${moved === 1 ? "" : "s"} moved, ${arranged.length} role${arranged.length === 1 ? "" : "s"} placed. ${parked} rating${parked === 1 ? "" : "s"} could not move: the same person had already rated that role here, so it was set aside rather than deleted.`
+          : `${moved} review${moved === 1 ? "" : "s"} moved, ${arranged.length} role${arranged.length === 1 ? "" : "s"} placed.`,
+        duration: parked > 0 ? 12_000 : undefined,
+      });
+      setArrangeFor(null);
+      setArrangeRoles([]);
+      setInlineMerge(null);
+      setKeepManager(null);
+      setMergeManager(null);
+      setMergeResults([]);
+      setMergeSearch("");
+      setPendingManagers((prev) => prev.filter((m) => String(m.id) !== String(mergeId)));
+      refreshSiteStats();
+      queryClient.invalidateQueries({ queryKey: ["company-profile-slug"] });
+      queryClient.invalidateQueries({ queryKey: ["company-listing"] });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error ?? "Merge failed.");
+    } finally {
+      setArrangeBusy(false);
+    }
+  };
 
   // Merge state
   const [mergeSearch, setMergeSearch] = useState("");
@@ -487,7 +565,6 @@ export default function Admin() {
   const [mergeSearching, setMergeSearching] = useState(false);
   const [keepManager, setKeepManager] = useState<any>(null);
   const [mergeManager, setMergeManager] = useState<any>(null);
-  const [isMerging, setIsMerging] = useState(false);
 
   // Company merge state
   const [coMergeSearch, setCoMergeSearch] = useState("");
@@ -914,7 +991,10 @@ export default function Admin() {
     managerId: string;
     cleanSlug: string;
     suggestedSlug?: string;
-    heldBy?: { id: number; name: string; company: string; slug?: string; reviewsCount?: number };
+    heldBy?: { id: number; name: string; company: string; title?: string | null;
+               slug?: string; reviewsCount?: number };
+    /** The job on the row being approved, so the dialog can show both roles side by side. */
+    submission?: { name?: string; title?: string | null; company?: string | null };
     /** True when the names merely LOOK alike rather than competing for the same slug. */
     nameClash?: boolean;
   } | null>(null);
@@ -951,12 +1031,18 @@ export default function Admin() {
     const looksLike = Array.isArray(preview?.looksLike) ? preview.looksLike : [];
     if (preview && (preview.available === false || looksLike.length > 0)) {
       setConfirmAction(null);
+      const pendingRow = pendingManagers.find((m) => String(m.id) === String(managerId));
       setSlugConflict({
         managerId,
         cleanSlug: preview.cleanSlug,
         suggestedSlug: preview.suggestedSlug,
         heldBy: preview.heldBy ?? looksLike[0],
         nameClash: preview.available !== false,
+        /* What this submission says the job is. The dialog asks "same person?", and the roles are
+           the evidence for that answer, so both have to be on it. */
+        submission: pendingRow
+          ? { name: pendingRow.name, title: pendingRow.title, company: pendingRow.company }
+          : undefined,
       });
       return;
     }
@@ -1161,20 +1247,17 @@ export default function Admin() {
    * ADDED carries their rating, held until approval. Rejecting such a row outright would destroy
    * a real contribution; merging keeps it and attaches it to the right person.
    */
+  /**
+   * The queue card's merge, which now opens the arrangement instead of merging.
+   *
+   * <p>Kept as the same press on the same button: the confirm strip on the row is still what says
+   * "yes, these are one person", and the arrangement is the step after it, where the roles are
+   * placed. Two questions, in the order they are actually decided.
+   */
   const handleInlineMerge = async () => {
     if (!inlineMerge) return;
-    setInlineMerging(true);
-    try {
-      await axios.post(
-        `${API_BASE}/api/admin/managers/${inlineMerge.keepId}/merge/${inlineMerge.pendingId}`);
-      toast.success(`Merged "${inlineMerge.pendingName}" into "${inlineMerge.keepName}".`);
-      setInlineMerge(null);
-      await fetchPendingManagers();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error ?? "Merge failed.");
-    } finally {
-      setInlineMerging(false);
-    }
+    await openArrangement(inlineMerge.keepId, inlineMerge.keepName,
+                          inlineMerge.pendingId, inlineMerge.pendingName);
   };
 
   const handleMergeSearch = async (query: string) => {
@@ -1191,39 +1274,19 @@ export default function Admin() {
     }
   };
 
+  /**
+   * The merge tab's merge, which now opens the arrangement instead of merging.
+   *
+   * <p>What happened to the RATINGS is still reported, by confirmArrangement, and still matters: a
+   * rating cannot always come across, because one person cannot hold two ratings of the same role
+   * on one manager. When both profiles carry their rating of the same job only one can live on the
+   * survivor; the other is set aside, soft-deleted on the merged-away row rather than destroyed,
+   * and an admin who is not told that has just watched a rating vanish.
+   */
   const handleMerge = async () => {
     if (!keepManager || !mergeManager) return;
-    setIsMerging(true);
-    try {
-      const res = await axios.post(`${API_BASE}/api/admin/managers/${keepManager.id}/merge/${mergeManager.id}`);
-      /*
-        Say what happened to the reviews.
-
-        A review cannot always come across: one person cannot hold two reviews of the same role on
-        the same manager, so when both profiles carry their review of the same job, only one can
-        live on the survivor. The other is set aside - soft-deleted on the merged-away row, not
-        destroyed - and an admin who is not told that has just watched a review vanish.
-      */
-      const moved  = res.data?.movedReviews ?? 0;
-      const parked = res.data?.parkedReviews ?? 0;
-      toast.success(`Merged "${mergeManager.name}" into "${keepManager.name}".`, {
-        description: parked > 0
-          ? `${moved} review${moved === 1 ? "" : "s"} moved. ${parked} could not: the same person had already reviewed that role here, so it was set aside rather than deleted.`
-          : `${moved} review${moved === 1 ? "" : "s"} moved.`,
-        duration: parked > 0 ? 12_000 : undefined,
-      });
-      setKeepManager(null);
-      setMergeManager(null);
-      setMergeResults([]);
-      setMergeSearch("");
-      queryClient.invalidateQueries({ queryKey: ["company-profile-slug"] });
-      queryClient.invalidateQueries({ queryKey: ["company-listing"] });
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Merge failed.");
-    } finally {
-      setIsMerging(false);
-      setConfirmAction(null);
-    }
+    setConfirmAction(null);
+    await openArrangement(keepManager.id, keepManager.name, mergeManager.id, mergeManager.name);
   };
 
   const handleCoMergeSearch = async (query: string) => {
@@ -2237,24 +2300,25 @@ export default function Admin() {
                             className="mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 dark:bg-amber-950/20"
                           >
                             <p className="text-xs text-amber-900 dark:text-amber-300">
-                              Move this submission's ratings onto <strong>{c.name}</strong> and
-                              close it as a duplicate. The submission is kept and marked merged,
+                              Move this submission's ratings and its role onto{" "}
+                              <strong>{c.name}</strong> and close it as a duplicate. You arrange
+                              the roles on the next step. The submission is kept and marked merged,
                               not deleted.
                             </p>
                             <div className="mt-2 flex gap-2">
                               <button
                                 type="button"
                                 onClick={() => void handleInlineMerge()}
-                                disabled={inlineMerging}
+                                disabled={arrangeLoading || arrangeBusy}
                                 data-testid="duplicate-candidate-merge-confirm"
                                 className="rounded-md bg-[#2e0562] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2e0562]/90 disabled:opacity-50"
                               >
-                                {inlineMerging ? "Merging..." : "Merge"}
+                                {arrangeLoading ? "Checking..." : "Merge"}
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setInlineMerge(null)}
-                                disabled={inlineMerging}
+                                disabled={arrangeLoading || arrangeBusy}
                                 className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent/10 disabled:opacity-50"
                               >
                                 Cancel
@@ -3225,7 +3289,8 @@ export default function Admin() {
                 )}
 
                 <button
-                  disabled={!keepManager || !mergeManager || keepManager.id === mergeManager.id || isMerging}
+                  disabled={!keepManager || !mergeManager || keepManager.id === mergeManager.id
+                            || arrangeLoading || arrangeBusy}
                   onClick={() => setConfirmAction({ type: "merge", id: keepManager.id, label: keepManager.name })}
                   className="flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
@@ -3703,6 +3768,23 @@ export default function Admin() {
         company automatically - looked like a third option but was really just one of these two
         chosen at random.
       */}
+      {/*
+        THE ARRANGEMENT, after Merge is pressed and before anything is written. See
+        MergeArrangement, and openArrangement for why both merge buttons come here.
+      */}
+      {arrangeFor && (
+        <MergeArrangement
+          keepName={arrangeFor.keepName}
+          mergeName={arrangeFor.mergeName}
+          roles={arrangeRoles}
+          loading={arrangeLoading}
+          error={arrangeError}
+          busy={arrangeBusy}
+          onCancel={() => { setArrangeFor(null); setArrangeRoles([]); setArrangeError(null); }}
+          onConfirm={(arranged) => void confirmArrangement(arranged)}
+        />
+      )}
+
       {slugConflict && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-lg rounded-xl border border-border bg-background p-6 shadow-xl">
@@ -3719,6 +3801,46 @@ export default function Admin() {
                 ? ` — ${slugConflict.heldBy.reviewsCount} ${slugConflict.heldBy.reviewsCount === 1 ? "review" : "reviews"}.`
                 : "."}
             </p>
+            {/*
+              THE TWO ROLES, WHICH ARE THE EVIDENCE FOR THE QUESTION BEING ASKED.
+
+              This dialog asked "is that the same person?" while naming only the employer of the
+              published one, so the role an admin most needs to compare was on neither side of the
+              comparison. Reported together with the merge losing the new role: a person changing
+              jobs is exactly the case this dialog is for, and a job change is a change of ROLE.
+
+              It also states the outcome, because "merge" gave no clue that the submitted role
+              survives, which is what made it look as though taking it threw the new job away.
+            */}
+            {slugConflict.submission
+              && [slugConflict.submission.title, slugConflict.submission.company]
+                   .filter(Boolean).length > 0 && (
+              <div data-testid="slug-conflict-roles"
+                   className="mt-3 rounded-md border border-border bg-muted/40 p-3">
+                <p className="text-xs font-semibold text-foreground">
+                  The two roles
+                </p>
+                <ul className="mt-1 space-y-1">
+                  <li data-testid="slug-conflict-role-submitted" className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      {[slugConflict.submission.title, slugConflict.submission.company]
+                        .filter(Boolean).join(" at ")}
+                    </span>
+                    {" · this submission"}
+                  </li>
+                  <li data-testid="slug-conflict-role-published" className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      {[slugConflict.heldBy?.title, slugConflict.heldBy?.company]
+                        .filter(Boolean).join(" at ") || "No role recorded"}
+                    </span>
+                    {" · already published"}
+                  </li>
+                </ul>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Merging keeps both. You arrange them, and say which is current, on the next step.
+                </p>
+              </div>
+            )}
             <p className="mt-3 text-sm text-muted-foreground">
               If that is the same person, merge them. If it is somebody else who happens to share a
               name, publish this one under a name that tells them apart.

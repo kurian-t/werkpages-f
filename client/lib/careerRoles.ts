@@ -73,6 +73,12 @@ export interface CareerStage {
   periodKnown?: boolean | null;
   /** 'ongoing' | 'ended' | 'unknown' | 'disputed', from career_history.employment_status. */
   employmentStatus?: string | null;
+  /**
+   * The position an admin stated for this role, ascending = oldest first
+   * (career_history.display_order, V141). NULL or absent on every role nobody has placed, which is
+   * almost all of them, and then the dates decide as they always have.
+   */
+  displayOrder?: number | null;
 }
 
 /**
@@ -107,12 +113,43 @@ export function isOngoingRole(stage: CareerStage): boolean {
  * <p>Deliberately an assumption, and the safe direction for one: presenting an undated job as the
  * most recent overstates what is known about somebody's present employer, while presenting it as
  * earlier history does not.
+ *
+ * <p><b>UNLESS THE JOB ITSELF SAYS IT IS ONGOING</b>, which is not an assumption at all. An
+ * employment can carry no period and still state that the person holds it now - that is exactly
+ * what approving a job change from the review queue records, and the statement is stronger
+ * evidence about the present than any start date. Without this exception an approved job change
+ * drew as the person's OLDEST position while the profile header still named the employer they had
+ * left, and both halves of that read as the new role having been thrown away. Reported twice.
+ *
+ * <p>The exception is narrow on purpose: the default for an undated job is still "older", and only
+ * an explicit ongoing answer moves one. A missing answer is not an ongoing one - see
+ * {@link isOngoingRole}, which reads "no period at all" as saying nothing either way.
  */
 export function compareCareerStages(a: CareerStage, b: CareerStage): number {
+  /*
+    A STATED ORDER BEATS EVERY INFERENCE, because it is the only one that is not an inference.
+
+    Dates and the undated assumption are both guesses at a sequence. display_order is a person who
+    knew saying what the sequence is, which is why the merge asks them: a merge brings together jobs
+    that carry no dates at all, and no amount of reasoning about absent dates produces an order.
+
+    Only when BOTH sides carry one: a stated position is meaningful relative to the other stated
+    positions it was assigned with, and comparing one against a role nobody placed would let a
+    single arranged role jump a dated history it was never ranked against.
+  */
+  if (a.displayOrder != null && b.displayOrder != null && a.displayOrder !== b.displayOrder) {
+    return a.displayOrder < b.displayOrder ? -1 : 1;
+  }
   const aUndated = !a.startDate;
   const bUndated = !b.startDate;
-  if (aUndated !== bUndated) return aUndated ? -1 : 1;
   if (aUndated && bUndated) return currentLast(a, b);
+  if (aUndated !== bUndated) {
+    // The undated side is the older one unless it states that it is ongoing, in which case it is
+    // the current job and current goes last.
+    const undatedIsCurrent = (aUndated ? a : b).isCurrent ?? false;
+    if (undatedIsCurrent) return aUndated ? 1 : -1;
+    return aUndated ? -1 : 1;
+  }
   if (a.startDate !== b.startDate) return a.startDate! < b.startDate! ? -1 : 1;
   return currentLast(a, b);
 }

@@ -78,7 +78,17 @@ export interface Verdict {
 }
 
 export interface Cohort {
+  /** The stable identifier. For a company cohort this is the row id, not a name. */
   key: string;
+  /**
+   * The name to SHOW.
+   *
+   * For every dimension but company it equals the key. A company cohort has to be keyed by its row
+   * id, because the benchmark and the privacy verdict are recorded against the id, so the server
+   * sends the employer's name separately rather than making the dashboard a column of numbers.
+   * Optional so an older response still renders: fall back to the key, never to blank.
+   */
+  label?: string;
   eligibleRatings: number;
   contributors: ContributorRange;
   ratedManagers: number;
@@ -112,6 +122,12 @@ export interface Cohort {
   verdicts: Record<string, Verdict>;
 }
 
+/** A narrowing of every cohort to one cohort of another kind. */
+export interface CohortFilter {
+  dimension: DimensionKey;
+  key: string;
+}
+
 export interface DimensionResponse {
   dimension: DimensionKey;
   label: string;
@@ -119,6 +135,8 @@ export interface DimensionResponse {
   limit: number;
   offset: number;
   productLines: string[];
+  /** Echoed by the server, so the table states what it is showing rather than assuming. */
+  filter?: (CohortFilter & { label: string }) | null;
   cohorts: Cohort[];
 }
 
@@ -300,11 +318,24 @@ export async function fetchOverview(): Promise<OverviewResponse> {
   return res.data as OverviewResponse;
 }
 
+/**
+ * One row per cohort, optionally narrowed to one cohort of another kind.
+ *
+ * The narrowing is what reads two dimensions together: industry cohorts narrowed to Canada answer
+ * "how many genuine retail ratings are there in Canada". It is a predicate on the server's own
+ * cohort query, so every figure comes back out of the same expressions as the unnarrowed view and
+ * there is no second calculation that could disagree with the first.
+ */
 export async function fetchDimension(
-  type: DimensionKey, limit = 50, offset = 0,
+  type: DimensionKey, limit = 50, offset = 0, filter?: CohortFilter | null,
 ): Promise<DimensionResponse> {
   const res = await axios.get(`${API_BASE}/api/admin/analytics-readiness/dimension`, {
-    params: { type, limit, offset },
+    params: {
+      type, limit, offset,
+      // Both halves or neither: the server refuses one without the other rather than quietly
+      // answering with the unnarrowed figures.
+      ...(filter ? { filterType: filter.dimension, filterKey: filter.key } : {}),
+    },
   });
   return res.data as DimensionResponse;
 }
@@ -406,11 +437,29 @@ export function describeVerdict(v: Verdict | undefined | null): string {
  * commercial opportunity even where the mean is weak, and averaging hides exactly the thing this
  * page exists to find.
  */
-export function countCandidates(cohorts: Cohort[], productLine: string): number {
-  return cohorts.filter(c => {
+/**
+ * How many cohorts could carry a product line, split by whether anything is unresolved.
+ *
+ * <b>Never one number.</b> This returned the two added together, so a cohort meeting every
+ * criterion counted exactly the same as one whose concentration could not be measured at all. The
+ * second is not a weaker version of the first: it is a cohort nobody has established anything
+ * about, and a figure that merges them tells a reader there are twelve prospects when some of the
+ * twelve are unanswered questions.
+ *
+ * `met` is every criterion met. `withGaps` is no criterion failed and at least one indeterminate.
+ */
+export function countCandidates(
+  cohorts: Cohort[], productLine: string,
+): { met: number; withGaps: number; total: number } {
+  let met = 0;
+  let withGaps = 0;
+  for (const c of cohorts) {
     const v = c.verdicts?.[productLine];
-    return v && (v.status === "ready" || v.status === "ready_with_gaps");
-  }).length;
+    if (!v) continue;
+    if (v.status === "ready") met++;
+    else if (v.status === "ready_with_gaps") withGaps++;
+  }
+  return { met, withGaps, total: met + withGaps };
 }
 
 /** Days to a human span, for a depth figure that can be years. */

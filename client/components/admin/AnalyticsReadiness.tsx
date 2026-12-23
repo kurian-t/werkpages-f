@@ -4,7 +4,8 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import {
-  Cohort, DIMENSIONS, DimensionKey, DimensionResponse, MaturityResponse, OverviewResponse,
+  Cohort, CohortFilter, DIMENSIONS, DimensionKey, DimensionResponse, MaturityResponse,
+  OverviewResponse,
   PRIVACY_STATUSES, Verdict,
   captureSnapshot, countCandidates, coveragePct, describeContributors, describeDepth,
   describeVerdict, fetchCriteria, fetchDimension, fetchMaturity, fetchOverview, formatMonth,
@@ -93,6 +94,22 @@ export function AnalyticsReadiness() {
   const [capturing, setCapturing] = useState(false);
   const [showCriteria, setShowCriteria] = useState(false);
 
+  /*
+    THE INTERSECTION FILTER. One cohort of another kind, so two dimensions read together:
+    industry cohorts narrowed to Canada, or country cohorts narrowed to retail. The filter is a
+    predicate on the server's own cohort query, so nothing on this page is computed a second way.
+
+    The options come from the SAME endpoint, asked for the filter's own dimension and unnarrowed.
+    That is deliberate: a separate "list the keys" endpoint would be a second query over the same
+    population, and the first time the two disagreed nobody would know which to believe. Cached per
+    dimension so switching back and forth does not re-ask.
+  */
+  const [filterDim, setFilterDim] = useState<DimensionKey | "">("");
+  const [filterKey, setFilterKey] = useState("");
+  const [filterOptions, setFilterOptions] =
+    useState<Record<string, { key: string; label: string }[]>>({});
+  const [loadingOptions, setLoadingOptions] = useState(false);
+
   const loadOverview = useCallback(() => {
     setLoadingOverview(true);
     fetchOverview()
@@ -101,18 +118,40 @@ export function AnalyticsReadiness() {
       .finally(() => setLoadingOverview(false));
   }, []);
 
-  const loadCohorts = useCallback((which: DimensionKey) => {
+  const loadCohorts = useCallback((which: DimensionKey, narrow?: CohortFilter | null) => {
     setLoadingCohorts(true);
     setSelected(null);
     setMaturity(null);
-    fetchDimension(which, 100, 0)
+    fetchDimension(which, 100, 0, narrow ?? null)
       .then(setCohorts)
       .catch(() => { setCohorts(null); toast.error("Could not load the cohorts"); })
       .finally(() => setLoadingCohorts(false));
   }, []);
 
+  /* Both halves or neither. A dimension with nothing chosen yet is not a filter. */
+  const narrowing: CohortFilter | null =
+    filterDim && filterKey ? { dimension: filterDim, key: filterKey } : null;
+
   useEffect(() => { loadOverview(); }, [loadOverview]);
-  useEffect(() => { loadCohorts(dimension); }, [dimension, loadCohorts]);
+  useEffect(() => {
+    loadCohorts(dimension, filterDim && filterKey ? { dimension: filterDim, key: filterKey } : null);
+  }, [dimension, filterDim, filterKey, loadCohorts]);
+
+  /*
+    Fetch the chosen filter dimension's own cohorts to populate the value list. Unnarrowed, so the
+    list offers every cohort of that kind rather than only those surviving the current filter.
+  */
+  useEffect(() => {
+    if (!filterDim || filterOptions[filterDim]) return;
+    setLoadingOptions(true);
+    fetchDimension(filterDim, 500, 0)
+      .then(res => setFilterOptions(prev => ({
+        ...prev,
+        [filterDim]: res.cohorts.map(c => ({ key: c.key, label: c.label ?? c.key })),
+      })))
+      .catch(() => toast.error("Could not load the values to narrow by"))
+      .finally(() => setLoadingOptions(false));
+  }, [filterDim, filterOptions]);
 
   const openCohort = (key: string) => {
     if (selected === key) { setSelected(null); setMaturity(null); return; }
@@ -265,7 +304,11 @@ export function AnalyticsReadiness() {
         <h3 className="text-sm font-semibold text-foreground">Commercial opportunities</h3>
         <p className="mt-1 text-xs text-muted-foreground">
           What the data could support and who might want it. Candidate counts are for the cohort
-          kind shown below; switch it to see each product&rsquo;s own cohorts.
+          kind shown below; switch it to see each product&rsquo;s own cohorts.{" "}
+          <span className="font-medium text-foreground">Fully met</span> is every criterion met.{" "}
+          <span className="font-medium text-foreground">Unresolved</span> is no criterion failed
+          but at least one that could not be evaluated, which is an open question rather than a
+          weaker pass, and the two are never added together.
         </p>
         <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {lines.map(line => {
@@ -281,18 +324,55 @@ export function AnalyticsReadiness() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <h4 className="text-sm font-semibold text-foreground">{line.label}</h4>
+                  {/*
+                    TWO BADGES, NEVER ONE SUM.
+
+                    This showed "12 candidates", which was every criterion met and every criterion
+                    unresolved added together. Those are not degrees of the same thing: the first
+                    is a cohort that has been measured and passed, the second is a cohort nobody
+                    has established anything about, usually because too little of it carries an
+                    identifiable contributor for concentration to mean anything. Summing them tells
+                    a reader there are twelve prospects when some number of the twelve are open
+                    questions, and that is the figure somebody would take into a commercial
+                    conversation.
+
+                    Differentiated by WORD as well as by tint, so the distinction survives a
+                    colourblind reader, a print-out and a screenshot.
+                  */}
                   {candidates === null ? (
                     <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
                       {line.dimensionTypes.join(", ")}
                     </span>
-                  ) : (
+                  ) : candidates.total === 0 ? (
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        candidates > 0 ? PANEL_TINT.ready_with_gaps : PANEL_TINT.insufficient
-                      }`}
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${PANEL_TINT.insufficient}`}
                       data-testid={`readiness-candidates-${line.key}`}
                     >
-                      {candidates} candidate{candidates === 1 ? "" : "s"}
+                      no candidates
+                    </span>
+                  ) : (
+                    <span
+                      className="flex flex-wrap items-center justify-end gap-1"
+                      data-testid={`readiness-candidates-${line.key}`}
+                    >
+                      {candidates.met > 0 && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${PANEL_TINT.ready}`}
+                          data-testid={`readiness-candidates-met-${line.key}`}
+                          title="Every criterion met."
+                        >
+                          {candidates.met} fully met
+                        </span>
+                      )}
+                      {candidates.withGaps > 0 && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${PANEL_TINT.ready_with_gaps}`}
+                          data-testid={`readiness-candidates-gaps-${line.key}`}
+                          title="No criterion failed, but at least one could not be evaluated."
+                        >
+                          {candidates.withGaps} unresolved
+                        </span>
+                      )}
                     </span>
                   )}
                 </div>
@@ -336,10 +416,82 @@ export function AnalyticsReadiness() {
           </div>
         </div>
 
+        {/*
+          FILTERS IN ONE ROW ABOVE THE TABLE, which is where this dashboard's other controls are.
+          Two selects rather than a free text box: a key that matches no cohort would show an empty
+          table that looks exactly like a cohort with no ratings.
+        */}
+        <div
+          className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2"
+          data-testid="readiness-filter"
+        >
+          <span className="text-xs text-muted-foreground">Narrow to</span>
+          <select
+            value={filterDim}
+            onChange={e => { setFilterDim(e.target.value as DimensionKey | ""); setFilterKey(""); }}
+            aria-label="Narrow by cohort kind"
+            data-testid="readiness-filter-dimension"
+            className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+          >
+            <option value="">everything</option>
+            {DIMENSIONS.filter(d => d.key !== dimension).map(d => (
+              <option key={d.key} value={d.key}>{d.label}</option>
+            ))}
+          </select>
+
+          {filterDim && (
+            <select
+              value={filterKey}
+              onChange={e => setFilterKey(e.target.value)}
+              aria-label="Narrow to which one"
+              data-testid="readiness-filter-key"
+              disabled={loadingOptions}
+              className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground disabled:opacity-50"
+            >
+              <option value="">{loadingOptions ? "loading…" : "choose one"}</option>
+              {(filterOptions[filterDim] ?? []).map(o => (
+                <option key={o.key} value={o.key}>{o.label}</option>
+              ))}
+            </select>
+          )}
+
+          {narrowing && (
+            <button
+              type="button"
+              onClick={() => { setFilterDim(""); setFilterKey(""); }}
+              data-testid="readiness-filter-clear"
+              className="rounded-md px-2 py-1 text-xs font-medium text-primary underline-offset-2 hover:underline"
+            >
+              Clear
+            </button>
+          )}
+
+          {/*
+            What is on screen, said in words. Every figure in the table below is now a figure about
+            an intersection, and a reader arriving at a half-scrolled page has no other way to tell.
+          */}
+          {cohorts?.filter && (
+            <span
+              className="text-xs text-muted-foreground"
+              data-testid="readiness-filter-active"
+            >
+              Showing {cohorts.label.toLowerCase()} cohorts within{" "}
+              <span className="font-medium text-foreground">
+                {filterOptions[cohorts.filter.dimension]
+                  ?.find(o => o.key === cohorts.filter?.key)?.label ?? cohorts.filter.key}
+              </span>{" "}
+              only. Every count, coverage figure and verdict below is measured over that
+              intersection.
+            </span>
+          )}
+        </div>
+
         {loadingCohorts && <p className="py-8 text-center text-sm text-muted-foreground">Loading…</p>}
         {!loadingCohorts && cohorts && cohorts.cohorts.length === 0 && (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            No cohort of this kind holds an eligible rating yet.
+            {cohorts.filter
+              ? "No cohort of this kind holds an eligible rating within that filter."
+              : "No cohort of this kind holds an eligible rating yet."}
           </p>
         )}
 
@@ -428,7 +580,18 @@ function CohortRow({ cohort, dimension, applicable, expanded, maturity, onToggle
         onClick={onToggle}
         data-testid={`readiness-cohort-${cohort.key}`}
       >
-        <td className="px-3 py-2 font-medium text-foreground">{cohort.key}</td>
+        {/*
+          THE NAME, not the key. A company cohort is keyed by its row id, because the benchmark and
+          the privacy verdict are recorded against the id, and this column showed that id: a table
+          of employers listed as 412, 97, 1180. The id stays reachable on hover for anybody who
+          needs to match a row against the database, and nowhere else.
+        */}
+        <td
+          className="px-3 py-2 font-medium text-foreground"
+          title={cohort.label && cohort.label !== cohort.key ? `id ${cohort.key}` : undefined}
+        >
+          {cohort.label ?? cohort.key}
+        </td>
         <td className="px-3 py-2 text-right tabular-nums">{cohort.eligibleRatings}</td>
         {/* A range, never a single number. */}
         <td className="px-3 py-2 text-right tabular-nums" data-testid={`readiness-cohort-contributors-${cohort.key}`}>

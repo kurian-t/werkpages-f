@@ -131,6 +131,89 @@ describe("ordering a trajectory when a job has no dates", () => {
     expect([current, undated].sort(compareCareerStages)).toEqual([undated, current]);
   });
 
+  /*
+    THE JOB CHANGE AN ADMIN HAS JUST APPROVED.
+
+    Reported twice: a pending submission for somebody who had switched jobs was merged into their
+    published profile and "no remenance of the new role appeared - just the old one". The role was
+    in the database the whole time. It drew at the far end of the trajectory, because an employment
+    materialised from a manager record carries no dates, and an undated job is ordered as the
+    oldest.
+
+    An undated job that STATES it is ongoing is a different thing from one that says nothing, and
+    this is the only case where that distinction changes the order.
+  */
+  it("puts an undated job that says it is ongoing last, as the current one", () => {
+    const ongoing = stage({ periodKnown: false, employmentStatus: "ongoing", isCurrent: true });
+    const dated   = stage({ startDate: "2019-01", endDate: "2021-06", periodKnown: true });
+
+    expect([ongoing, dated].sort(compareCareerStages)).toEqual([dated, ongoing]);
+    expect([dated, ongoing].sort(compareCareerStages)).toEqual([dated, ongoing]);
+  });
+
+  it("still puts an undated job with no answer first, which is the default", () => {
+    // The narrowness of the exception above, asserted rather than described: silence is not a
+    // statement that somebody still works somewhere.
+    const silent = stage({ periodKnown: false });
+    const dated  = stage({ startDate: "2019-01", endDate: null, periodKnown: true, isCurrent: true });
+
+    expect([dated, silent].sort(compareCareerStages)).toEqual([silent, dated]);
+  });
+
+  it("is antisymmetric for an ongoing undated job against a dated one", () => {
+    // A comparator that is not antisymmetric reshuffles the timeline between renders, and this
+    // branch is new, so it gets the same check the undated pair already has.
+    const ongoing = stage({ periodKnown: false, employmentStatus: "ongoing", isCurrent: true });
+    const dated   = stage({ startDate: "2019-01", periodKnown: true });
+
+    expect(Math.sign(compareCareerStages(ongoing, dated)))
+      .toBe(-Math.sign(compareCareerStages(dated, ongoing)));
+  });
+
+  /*
+    THE ORDER AN ADMIN STATED. Asked for after the merge drew a just-approved job as the person's
+    oldest position: "make the merge allow me to determine the order of the roles (which appears
+    where in the career trajectory upon merge)".
+  */
+  it("follows a stated order ahead of the dates", () => {
+    // Deliberately against the dates: the admin says the 2019 job comes second.
+    const first  = stage({ startDate: "2022-01", periodKnown: true, displayOrder: 1 });
+    const second = stage({ startDate: "2019-01", periodKnown: true, displayOrder: 2 });
+
+    expect([second, first].sort(compareCareerStages)).toEqual([first, second]);
+    expect([first, second].sort(compareCareerStages)).toEqual([first, second]);
+  });
+
+  it("orders two undated roles by the position they were given", () => {
+    // The case the merge actually produces: two jobs, neither with a date, both placed by hand.
+    const older = stage({ periodKnown: false, displayOrder: 1 });
+    const newer = stage({ periodKnown: false, displayOrder: 2, employmentStatus: "ongoing",
+                          isCurrent: true });
+
+    expect([newer, older].sort(compareCareerStages)).toEqual([older, newer]);
+  });
+
+  it("ignores a stated order where only one side has one", () => {
+    /*
+      A position means something relative to the other positions it was assigned with. Comparing a
+      placed role against one nobody placed would let a single arranged role jump a dated history it
+      was never ranked against, so the dates decide instead.
+    */
+    const placed = stage({ periodKnown: false, displayOrder: 1 });
+    const dated  = stage({ startDate: "2019-01", periodKnown: true });
+
+    // Falls through to the undated rule, which puts the undated role first.
+    expect([dated, placed].sort(compareCareerStages)).toEqual([placed, dated]);
+  });
+
+  it("is antisymmetric on a stated order", () => {
+    const one = stage({ displayOrder: 1 });
+    const two = stage({ displayOrder: 2 });
+
+    expect(Math.sign(compareCareerStages(one, two)))
+      .toBe(-Math.sign(compareCareerStages(two, one)));
+  });
+
   it("is a total order, so sorting is stable whichever way the list arrives", () => {
     // Two undated rows must not claim to be both before and after each other, or the sort
     // result depends on the input order and the timeline reshuffles between renders.

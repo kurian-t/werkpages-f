@@ -404,6 +404,8 @@ export default function BossProfile() {
         logoUrl:          ch.companyLogoUrl ?? (isCurrentCompany ? (manager.companyLogoUrl ?? undefined) : undefined),
         companyDomain:            ch.companyDomain ?? (isCurrentCompany ? ((manager as any).companyDomain ?? null) : null),
         companyBrandfetchIconUrl: ch.companyBrandfetchIconUrl ?? (isCurrentCompany ? ((manager as any).companyBrandfetchIconUrl ?? null) : null),
+        /* The order an admin stated when they merged, so the tile lands where they put it. */
+        displayOrder:     ch.displayOrder ?? null,
         careerHistoryId:  ch.id ?? null,
         /*
           THIS TILE IS EXACTLY ONE ROW, and saying so is what keeps it unambiguous.
